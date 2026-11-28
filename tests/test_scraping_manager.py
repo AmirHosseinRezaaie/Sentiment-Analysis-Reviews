@@ -1,6 +1,6 @@
 import unittest
 from types import SimpleNamespace
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from src.sentiment_analysis.scraping.manager import (
     UnsupportedWebsiteError,
@@ -43,6 +43,28 @@ class DetectWebsiteTests(unittest.TestCase):
 
         self.assertIs(result, fake_frame)
         loader.assert_called_once_with(".taaghche", package="src.sentiment_analysis.scraping")
+
+    def test_passes_rating_safety_options_only_to_trustpilot(self):
+        fake_frame = ["review"]
+        scraper = Mock(return_value=fake_frame)
+        fake_module = SimpleNamespace(scrape_reviews=scraper)
+        with patch("src.sentiment_analysis.scraping.manager.importlib.import_module", return_value=fake_module):
+            from src.sentiment_analysis.scraping.manager import extract_reviews
+
+            result = extract_reviews(
+                "https://www.trustpilot.com/review/example.com",
+                minimum_rating_coverage=0.9,
+                max_reviews=1200,
+            )
+
+        self.assertIs(result, fake_frame)
+        scraper.assert_called_once_with(
+            "https://www.trustpilot.com/review/example.com",
+            output_path=None,
+            headless=False,
+            minimum_rating_coverage=0.9,
+            max_reviews=1200,
+        )
 
 
 if __name__ == "__main__":

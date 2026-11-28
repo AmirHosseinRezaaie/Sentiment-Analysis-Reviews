@@ -98,7 +98,7 @@ SentimentProject/
 
 این اعداد خروجی تاریخی یک آزمایش هستند و معیار عملکرد تضمین‌شده یا نتیجه نهایی پروژه محسوب نمی‌شوند. گزارش PDF موجود اعداد دیگری دارد؛ پیش از نتیجه‌گیری باید منبع داده، تقسیم‌بندی و تنظیمات ارزیابی همه مدل‌ها یکسان و دوباره اجرا شوند.
 
-**نکته کیفیت داده:** در بررسی فایل‌های فعلی، داده پاک‌سازی‌شده Trustpilot شامل ۱٬۲۰۰ ردیف با برچسب صفر است. چنین مجموعه تک‌کلاسه‌ای برای ارزیابی طبقه‌بندی دودویی مناسب نیست و برچسب‌گذاری آن باید اصلاح شود. داده‌های موجود همچنین عدم‌توازن شدید کلاس‌ها را نشان می‌دهند؛ بنابراین گزارش معیارهای هر کلاس و Macro-F1 اهمیت دارد.
+**Trustpilot data status:** The legacy 1,200-row exports contained no valid star ratings (`stars=0` in every row). They are preserved under `data/trustpilot/quarantine/legacy-2025/` and must not be used for training. The active `cleaned_reviews.csv` is intentionally empty until a verified re-scrape is available.
 
 ### ممیزی سلامت Datasetها
 
@@ -193,6 +193,16 @@ Workflow در `.github/workflows/deploy-pages.yml` با هر push مرتبط ب�
 - [ ] ارائه API برای پیش‌بینی با مدل واقعی
 - [ ] اتصال Playground به API و نمایش معیارهای زنده
 - [ ] اعتبارسنجی مجدد مدل‌ها و ثبت نسخه داده و مدل
+
+### Re-scraping Trustpilot safely
+
+The shared scraper supports current and legacy review-card markup, requires at least 95% valid star-rating coverage by default, and writes output atomically. It preserves existing output if Trustpilot blocks the request, no reviews are found, or rating coverage is too low.
+
+```bash
+python -m app.main scrape-url "https://www.trustpilot.com/review/www.fashionnova.com" --headless --max-reviews 1200 --minimum-rating-coverage 0.95
+```
+
+Trustpilot may deny automated access. The scraper detects an explicit bot-block response and stops; do not attempt to bypass the site's access controls. Use an approved access method or contact Trustpilot support before collecting a replacement dataset.
 
 ---
 

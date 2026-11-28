@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import logging
+import os
 import re
 from pathlib import Path
 from typing import Any
@@ -29,13 +30,19 @@ def _text(card: Any, selectors: tuple[str, ...]) -> str:
 
 
 def _rating_from_alt(alt_text: str) -> int | None:
-    match = re.search(r"rated\s+(\d+)\s+out\s+of\s+5", alt_text, re.I)
-    if not match:
-        match = re.search(r"rated\s+(\d+)\b", alt_text, re.I)
+    patterns = (
+        r"rated\s+([0-9٠-٩۰-۹]+)\s+out\s+of\s+5",
+        r"([0-9٠-٩۰-۹]+)\s+out\s+of\s+5\s+stars?",
+        r"rated\s+([0-9٠-٩۰-۹]+)\s+stars?",
+    )
+    match = None
+    for pattern in patterns:
+        match = re.search(pattern, alt_text, re.I)
+        if match:
+            break
     if not match:
         return None
-    rating = int(match.group(1))
-    return rating if 1 <= rating <= 5 else None
+    return _parse_rating(match.group(1))
 
 
 def parse_review_html(html: str) -> list[dict[str, Any]]:
@@ -43,16 +50,21 @@ def parse_review_html(html: str) -> list[dict[str, Any]]:
     from bs4 import BeautifulSoup
 
     soup = BeautifulSoup(html, "html.parser")
-    cards = soup.select("article[data-service-review-card-paper]")
+    cards = soup.select(
+        "[data-service-review-card-paper], [data-testid='service-review-card-v2']"
+    )
     reviews: list[dict[str, Any]] = []
     for card in cards:
         name = _text(card, (
             "[data-consumer-name-typography]",
             "span[class*='typography_heading-xxs']",
             "a[href*='/users/'] span",
+            ".styles_consumerInfoWrapper__6HN5O",
         ))
         date_node = card.select_one("time")
-        date = (date_node.get("datetime") or date_node.get_text(" ", strip=True)) if date_node else ""
+        date = (date_node.get("datetime") or date_node.get_text(" ", strip=True)) if date_node else _text(
+            card, (".styles_datesWrapper__jszhG",)
+        )
 
         stars: int | None = None
         rating_node = card.select_one("[data-service-review-rating]")
@@ -64,10 +76,17 @@ def parse_review_html(html: str) -> list[dict[str, Any]]:
                 stars = _rating_from_alt(image.get("alt", ""))
                 if stars is not None:
                     break
+        if stars is None:
+            for node in card.select("[aria-label], [title]"):
+                accessible_text = " ".join((node.get("aria-label") or "", node.get("title") or "")).strip()
+                stars = _rating_from_alt(accessible_text)
+                if stars is not None:
+                    break
 
         comment = _text(card, (
             "p[data-service-review-text-typography]",
             "[data-service-review-text-typography]",
+            ".styles_reviewContent__tuXiN",
         ))
         if not (name or date or comment or stars is not None):
             continue
@@ -97,30 +116,72 @@ def _next_page_url(driver: Any) -> str | None:
     return href or "__CLICK_NEXT__"
 
 
+def _raise_if_access_blocked(page_source: str) -> None:
+    """Stop cleanly when Trustpilot refuses automated access."""
+    blocked_markers = (
+        "identified as coming from a bot",
+        "your request has been blocked",
+        "access denied",
+    )
+    if any(marker in page_source.casefold() for marker in blocked_markers):
+        raise RuntimeError(
+            "Trustpilot blocked this automated request. No data was saved; "
+            "use an approved access method or contact Trustpilot support."
+        )
+
+
+def _validate_rating_coverage(reviews: list[dict[str, Any]], minimum: float) -> float:
+    """Reject empty or weakly rated extracts before they can replace a dataset."""
+    if not reviews:
+        raise RuntimeError("Trustpilot returned no review cards; existing output was preserved.")
+    valid_count = sum(_parse_rating(review.get("stars")) is not None for review in reviews)
+    coverage = valid_count / len(reviews)
+    if coverage < minimum:
+        raise RuntimeError(
+            f"Trustpilot rating coverage is {coverage:.1%}; "
+            f"at least {minimum:.1%} is required. Existing output was preserved."
+        )
+    return coverage
+
+
 def scrape_reviews(
     url: str,
     *,
     output_path: str | Path | None = None,
     headless: bool = False,
     wait_seconds: int = 20,
+    minimum_rating_coverage: float = 0.95,
+    max_reviews: int | None = None,
 ) -> "pd.DataFrame":
-    """Collect all review pages available from the supplied Trustpilot URL."""
+    """Collect reviews and atomically save only a sufficiently rated dataset."""
     import pandas as pd
     from selenium import webdriver
     from selenium.webdriver.chrome.options import Options
+    from selenium.common.exceptions import WebDriverException
     from selenium.webdriver.support.ui import WebDriverWait
+
+    if not 0 < minimum_rating_coverage <= 1:
+        raise ValueError("minimum_rating_coverage must be greater than 0 and at most 1")
+    if max_reviews is not None and max_reviews < 1:
+        raise ValueError("max_reviews must be a positive integer")
 
     options = Options()
     if headless:
         options.add_argument("--headless=new")
     options.add_argument("--window-size=1280,900")
-    driver = webdriver.Chrome(options=options)
+    try:
+        driver = webdriver.Chrome(options=options)
+    except WebDriverException as exc:
+        raise RuntimeError(
+            "Could not start ChromeDriver. Install a driver compatible with the installed Chrome version."
+        ) from exc
     destination = Path(output_path) if output_path else Path("data/trustpilot") / "reviews.csv"
     collected: dict[str, dict[str, Any]] = {}
     visited_pages: set[str] = set()
 
     try:
         driver.get(url)
+        _raise_if_access_blocked(driver.page_source)
         while True:
             current_url = driver.current_url
             if current_url in visited_pages:
@@ -128,15 +189,22 @@ def scrape_reviews(
             visited_pages.add(current_url)
 
             WebDriverWait(driver, wait_seconds).until(
-                lambda d: d.find_elements("css selector", "article[data-service-review-card-paper]")
+                lambda d: d.find_elements(
+                    "css selector",
+                    "[data-service-review-card-paper], [data-testid='service-review-card-v2']",
+                )
             )
+            _raise_if_access_blocked(driver.page_source)
             page_reviews = parse_review_html(driver.page_source)
             for review in page_reviews:
                 collected.setdefault(review["id"], review)
+                if max_reviews is not None and len(collected) >= max_reviews:
+                    break
 
-            destination.parent.mkdir(parents=True, exist_ok=True)
-            pd.DataFrame(collected.values()).to_csv(destination, index=False, encoding="utf-8-sig")
             LOGGER.info("Trustpilot reviews collected: %d (page %d)", len(collected), len(visited_pages))
+
+            if max_reviews is not None and len(collected) >= max_reviews:
+                break
 
             next_url = _next_page_url(driver)
             if next_url is None:
@@ -152,7 +220,23 @@ def scrape_reviews(
                     raise RuntimeError("لینک صفحه بعدی Trustpilot تکراری است؛ استخراج متوقف شد.")
                 driver.get(next_url)
 
-        return pd.DataFrame(collected.values())
+        frame = pd.DataFrame(collected.values())
+        if max_reviews is not None:
+            frame = frame.head(max_reviews)
+        rating_coverage = _validate_rating_coverage(
+            frame.to_dict(orient="records"), minimum_rating_coverage
+        )
+
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        temporary_path = destination.with_name(destination.name + ".tmp")
+        try:
+            frame.to_csv(temporary_path, index=False, encoding="utf-8-sig")
+            os.replace(temporary_path, destination)
+        finally:
+            if temporary_path.exists():
+                temporary_path.unlink()
+        LOGGER.info("Saved %d Trustpilot reviews with %.1f%% rating coverage", len(frame), rating_coverage * 100)
+        return frame
     finally:
         driver.quit()
 
@@ -164,9 +248,17 @@ def main() -> int:
     parser.add_argument("url", nargs="?")
     parser.add_argument("--output")
     parser.add_argument("--headless", action="store_true")
+    parser.add_argument("--minimum-rating-coverage", type=float, default=0.95)
+    parser.add_argument("--max-reviews", type=int)
     args = parser.parse_args()
     url = args.url or input("لینک صفحه نظرات شرکت در Trustpilot را وارد کنید: ").strip()
-    frame = scrape_reviews(url, output_path=args.output, headless=args.headless)
+    frame = scrape_reviews(
+        url,
+        output_path=args.output,
+        headless=args.headless,
+        minimum_rating_coverage=args.minimum_rating_coverage,
+        max_reviews=args.max_reviews,
+    )
     print(f"تعداد نظرات استخراج‌شده: {len(frame)}")
     return 0
 

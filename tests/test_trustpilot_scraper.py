@@ -3,7 +3,9 @@ import unittest
 from src.sentiment_analysis.scraping.trustpilot import (
     _parse_rating,
     _rating_from_alt,
+    _raise_if_access_blocked,
     _stable_id,
+    _validate_rating_coverage,
     parse_review_html,
 )
 
@@ -12,6 +14,8 @@ class TrustpilotParsingHelpersTests(unittest.TestCase):
     def test_rating_is_parsed_from_accessible_alt_text(self):
         self.assertEqual(_rating_from_alt("Rated 5 out of 5 stars"), 5)
         self.assertEqual(_rating_from_alt("Rated 3 stars"), 3)
+        self.assertEqual(_rating_from_alt("5 out of 5 stars"), 5)
+        self.assertEqual(_rating_from_alt("Rated ۴ out of 5 stars"), 4)
 
     def test_unknown_or_invalid_rating_is_not_zero(self):
         self.assertIsNone(_rating_from_alt("Rating unavailable"))
@@ -63,6 +67,55 @@ class TrustpilotParsingHelpersTests(unittest.TestCase):
         reviews = parse_review_html(html)
         self.assertEqual(reviews[0]["stars"], 5)
         self.assertIsNone(reviews[1]["stars"])
+
+    def test_parser_reads_rating_from_accessible_label(self):
+        html = '''
+        <article data-service-review-card-paper>
+          <span data-consumer-name-typography>Reviewer E</span>
+          <div aria-label="Rated 2 out of 5 stars"></div>
+          <p data-service-review-text-typography>Accessible rating</p>
+        </article>
+        '''
+        reviews = parse_review_html(html)
+        self.assertEqual(reviews[0]["stars"], 2)
+
+    def test_parser_supports_legacy_trustpilot_review_card_markup(self):
+        html = '''
+        <div data-testid="service-review-card-v2">
+          <span class="styles_consumerInfoWrapper__6HN5O">Reviewer F</span>
+          <div class="styles_datesWrapper__jszhG">Yesterday</div>
+          <div class="CDS_StarRating_starRating__614d2e">
+            <img alt="Rated 1 out of 5 stars" />
+          </div>
+          <p class="styles_reviewContent__tuXiN">Legacy card markup</p>
+        </div>
+        '''
+        reviews = parse_review_html(html)
+        self.assertEqual(len(reviews), 1)
+        self.assertEqual(reviews[0]["stars"], 1)
+        self.assertEqual(reviews[0]["comment"], "Legacy card markup")
+
+    def test_scraper_detects_explicit_trustpilot_bot_block(self):
+        with self.assertRaisesRegex(RuntimeError, "blocked this automated request"):
+            _raise_if_access_blocked(
+                '{"message":"Your request has been blocked as it has been identified as coming from a bot"}'
+            )
+
+    def test_scraper_allows_normal_review_page(self):
+        _raise_if_access_blocked("<html><body>Customer reviews</body></html>")
+
+    def test_rating_coverage_rejects_unknown_or_missing_ratings(self):
+        reviews = [{"stars": 5}, {"stars": None}, {"stars": 0}]
+        with self.assertRaisesRegex(RuntimeError, "rating coverage is 33.3%"):
+            _validate_rating_coverage(reviews, 0.95)
+
+    def test_rating_coverage_accepts_valid_ratings(self):
+        coverage = _validate_rating_coverage([{"stars": 5}, {"stars": 2}], 0.95)
+        self.assertEqual(coverage, 1.0)
+
+    def test_rating_coverage_rejects_empty_extracts(self):
+        with self.assertRaisesRegex(RuntimeError, "no review cards"):
+            _validate_rating_coverage([], 0.95)
 
 
 if __name__ == "__main__":

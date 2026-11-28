@@ -32,16 +32,29 @@ class SentimentRatingLabelTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "reviews.csv"
             path.write_text(
-                "stars,comment,sentiment\n5,good,1\n5, good  ,1\n3,neutral,0\n0,unknown,0\n",
+                "stars,comment,sentiment\n5,good,1\n5, good  ,1\n3,neutral,0\n0,unknown,0\n4,missing-label,\n",
                 encoding="utf-8",
             )
             report = audit_csv(path)
 
-        self.assertEqual(report["rows"], 4)
+        self.assertEqual(report["rows"], 5)
         self.assertEqual(report["invalid_or_missing_ratings"], 1)
         self.assertEqual(report["neutral_three_star_ratings"], 1)
-        self.assertEqual(report["rating_label_mismatches"], 0)
+        self.assertEqual(report["labels_on_invalid_ratings"], 1)
+        self.assertEqual(report["neutral_ratings_with_binary_labels"], 1)
+        self.assertEqual(report["missing_labels_for_valid_ratings"], 1)
+        self.assertEqual(report["rating_label_mismatches"], 1)
         self.assertEqual(report["normalized_text_duplicates"], 1)
+
+    def test_dataset_audit_marks_empty_datasets_as_needing_attention(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "empty.csv"
+            path.write_text("stars,comment,sentiment\n", encoding="utf-8")
+            report = audit_csv(path)
+
+        self.assertEqual(report["rows"], 0)
+        self.assertIn("empty_dataset", report["issues"])
+        self.assertEqual(report["status"], "needs_attention")
 
 
 if __name__ == "__main__":
