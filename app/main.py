@@ -43,6 +43,8 @@ def main() -> int:
     url_scraper_parser.add_argument("url", nargs="?", help="Product, book, or Trustpilot review URL")
     url_scraper_parser.add_argument("--output", help="Optional CSV output path")
     url_scraper_parser.add_argument("--headless", action="store_true", help="Run Chrome without a visible window")
+    url_scraper_parser.add_argument("--minimum-rating-coverage", type=float, default=0.95)
+    url_scraper_parser.add_argument("--max-reviews", type=int)
 
     args = parser.parse_args()
 
@@ -70,6 +72,8 @@ def main() -> int:
                 url,
                 output_path=args.output,
                 headless=args.headless,
+                minimum_rating_coverage=args.minimum_rating_coverage,
+                max_reviews=args.max_reviews,
             )
         except (ValueError, ImportError, AttributeError, RuntimeError) as exc:
             print(f"خطا در استخراج: {exc}", file=sys.stderr)
