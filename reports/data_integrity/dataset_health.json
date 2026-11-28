@@ -37,6 +37,9 @@
     },
     "invalid_labels": 0,
     "rating_label_mismatches": 0,
+    "labels_on_invalid_ratings": 0,
+    "neutral_ratings_with_binary_labels": 0,
+    "missing_labels_for_valid_ratings": 0,
     "missing_review_text": 257,
     "encoding_replacement_characters": 0,
     "malformed_rows": 0,
@@ -80,6 +83,9 @@
     "label_distribution": {},
     "invalid_labels": 0,
     "rating_label_mismatches": 0,
+    "labels_on_invalid_ratings": 0,
+    "neutral_ratings_with_binary_labels": 0,
+    "missing_labels_for_valid_ratings": 0,
     "missing_review_text": 264,
     "encoding_replacement_characters": 0,
     "malformed_rows": 0,
@@ -123,6 +129,9 @@
     "label_distribution": {},
     "invalid_labels": 0,
     "rating_label_mismatches": 0,
+    "labels_on_invalid_ratings": 0,
+    "neutral_ratings_with_binary_labels": 0,
+    "missing_labels_for_valid_ratings": 0,
     "missing_review_text": 264,
     "encoding_replacement_characters": 0,
     "malformed_rows": 0,
@@ -166,6 +175,9 @@
     "label_distribution": {},
     "invalid_labels": 0,
     "rating_label_mismatches": 0,
+    "labels_on_invalid_ratings": 0,
+    "neutral_ratings_with_binary_labels": 0,
+    "missing_labels_for_valid_ratings": 0,
     "missing_review_text": 264,
     "encoding_replacement_characters": 0,
     "malformed_rows": 0,
@@ -214,12 +226,16 @@
     },
     "invalid_labels": 0,
     "rating_label_mismatches": 0,
+    "labels_on_invalid_ratings": 5,
+    "neutral_ratings_with_binary_labels": 0,
+    "missing_labels_for_valid_ratings": 0,
     "missing_review_text": 0,
     "encoding_replacement_characters": 0,
     "malformed_rows": 0,
     "issues": [
       "duplicate_records_or_text",
-      "invalid_or_missing_ratings"
+      "invalid_or_missing_ratings",
+      "invalid_or_inconsistent_labels"
     ],
     "status": "needs_attention"
   },
@@ -254,6 +270,9 @@
     "label_distribution": {},
     "invalid_labels": 0,
     "rating_label_mismatches": 0,
+    "labels_on_invalid_ratings": 0,
+    "neutral_ratings_with_binary_labels": 0,
+    "missing_labels_for_valid_ratings": 0,
     "missing_review_text": 0,
     "encoding_replacement_characters": 0,
     "malformed_rows": 0,
@@ -265,6 +284,47 @@
   },
   {
     "file": "data/trustpilot/cleaned_reviews.csv",
+    "rows": 0,
+    "columns": [
+      "name",
+      "stars",
+      "comment",
+      "sentiment",
+      "comment_length",
+      "processed_comment"
+    ],
+    "exact_duplicates": 0,
+    "duplicate_ids": 0,
+    "normalized_text_duplicates": 0,
+    "missing_by_column": {
+      "name": 0,
+      "stars": 0,
+      "comment": 0,
+      "sentiment": 0,
+      "comment_length": 0,
+      "processed_comment": 0
+    },
+    "rating_column": "stars",
+    "rating_distribution": {},
+    "invalid_or_missing_ratings": 0,
+    "neutral_three_star_ratings": 0,
+    "label_column": "sentiment",
+    "label_distribution": {},
+    "invalid_labels": 0,
+    "rating_label_mismatches": 0,
+    "labels_on_invalid_ratings": 0,
+    "neutral_ratings_with_binary_labels": 0,
+    "missing_labels_for_valid_ratings": 0,
+    "missing_review_text": 0,
+    "encoding_replacement_characters": 0,
+    "malformed_rows": 0,
+    "issues": [
+      "empty_dataset"
+    ],
+    "status": "needs_attention"
+  },
+  {
+    "file": "data/trustpilot/quarantine/legacy-2025/cleaned_reviews.csv",
     "rows": 1200,
     "columns": [
       "name",
@@ -297,17 +357,21 @@
     },
     "invalid_labels": 0,
     "rating_label_mismatches": 0,
+    "labels_on_invalid_ratings": 1200,
+    "neutral_ratings_with_binary_labels": 0,
+    "missing_labels_for_valid_ratings": 0,
     "missing_review_text": 0,
     "encoding_replacement_characters": 0,
     "malformed_rows": 0,
     "issues": [
       "duplicate_records_or_text",
-      "invalid_or_missing_ratings"
+      "invalid_or_missing_ratings",
+      "invalid_or_inconsistent_labels"
     ],
     "status": "needs_attention"
   },
   {
-    "file": "data/trustpilot/trustpilot_fashionnova_reviews_all_pages.csv",
+    "file": "data/trustpilot/quarantine/legacy-2025/trustpilot_fashionnova_reviews_all_pages.csv",
     "rows": 1200,
     "columns": [
       "name",
@@ -334,6 +398,9 @@
     "label_distribution": {},
     "invalid_labels": 0,
     "rating_label_mismatches": 0,
+    "labels_on_invalid_ratings": 0,
+    "neutral_ratings_with_binary_labels": 0,
+    "missing_labels_for_valid_ratings": 0,
     "missing_review_text": 0,
     "encoding_replacement_characters": 0,
     "malformed_rows": 0,
@@ -344,7 +411,7 @@
     "status": "needs_attention"
   },
   {
-    "file": "data/trustpilot/trustpilot_reviews_scraper_export.csv",
+    "file": "data/trustpilot/quarantine/legacy-2025/trustpilot_reviews_scraper_export.csv",
     "rows": 1200,
     "columns": [
       "name",
@@ -371,6 +438,9 @@
     "label_distribution": {},
     "invalid_labels": 0,
     "rating_label_mismatches": 0,
+    "labels_on_invalid_ratings": 0,
+    "neutral_ratings_with_binary_labels": 0,
+    "missing_labels_for_valid_ratings": 0,
     "missing_review_text": 0,
     "encoding_replacement_characters": 0,
     "malformed_rows": 0,
