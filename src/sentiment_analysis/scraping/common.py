@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import shutil
 import tempfile
 from pathlib import Path
 from typing import Any
@@ -30,14 +31,25 @@ def create_chrome_driver(*, headless: bool, wait_seconds: int) -> Any:
         },
     )
 
+    configured_driver = os.environ.get("CHROMEDRIVER_PATH", "").strip()
+    driver_path = configured_driver or shutil.which("chromedriver")
+
     try:
-        driver = webdriver.Chrome(options=options)
+        if driver_path:
+            from selenium.webdriver.chrome.service import Service
+
+            driver = webdriver.Chrome(service=Service(executable_path=driver_path), options=options)
+        else:
+            driver = webdriver.Chrome(options=options)
     except Exception as exc:
         from selenium.common.exceptions import WebDriverException
 
         if isinstance(exc, WebDriverException):
+            detail = str(exc).strip().splitlines()[0] if str(exc).strip() else type(exc).__name__
             raise RuntimeError(
-                "Could not start ChromeDriver. Install a driver compatible with the installed Chrome version."
+                "Could not start ChromeDriver. Set CHROMEDRIVER_PATH to an existing driver "
+                "compatible with the installed Chrome browser, or put chromedriver on PATH. "
+                f"Original error: {detail}"
             ) from exc
         raise
     driver.implicitly_wait(0)

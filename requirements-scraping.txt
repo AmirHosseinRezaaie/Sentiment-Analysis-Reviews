@@ -1,6 +1,6 @@
 ﻿-r requirements-core.txt
 
 # Browser automation and HTML parsing
-selenium
+selenium>=4.54,<5
 beautifulsoup4
 requests
