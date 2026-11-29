@@ -147,10 +147,16 @@ python -m app.main notebook trustpilot
 استخراج دیدگاه از URL:
 
 ```bash
-python -m app.main scrape-url "https://basalam.com/..."
+# لینک را در همان فرمان وارد کن
+python -m app.main scrape-url "https://basalam.com/..." --headless
 python -m app.main scrape-url "https://taaghche.com/book/..." --headless
-python -m app.main scrape-url "https://www.trustpilot.com/review/example.com"
+python -m app.main scrape-url "https://www.trustpilot.com/review/example.com" --headless
+
+# یا فرمان را بدون URL اجرا کن تا لینک را تعاملی بپرسد
+python -m app.main scrape-url
 ```
+
+منیجر به‌صورت خودکار دامنه را تشخیص می‌دهد و scraper مناسب را اجرا می‌کند. لینک‌های باسلام و طاقچه باید به صفحه محصول/کتاب برسند؛ برای Trustpilot باید لینک صفحه نظرات شرکت با الگوی `/review/<company-domain>` وارد شود (Trustpilot صفحه نظر محصول فروشگاهی نیست). اگر `--output` مشخص نشود، فایل هر لینک در مسیر مجزای `data/<site>/products/` یا `data/trustpilot/companies/` ذخیره می‌شود تا استخراج محصول جدید، خروجی محصول قبلی را بازنویسی نکند. مسیر دقیق فایل بعد از اتمام چاپ می‌شود.
 
 برای کنترل تعداد رکوردها یا مسیر خروجی می‌توانید از گزینه‌های مشترک استفاده کنید:
 

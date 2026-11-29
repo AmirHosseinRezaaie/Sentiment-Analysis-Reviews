@@ -4,7 +4,9 @@ from unittest.mock import Mock, patch
 
 from src.sentiment_analysis.scraping.manager import (
     UnsupportedWebsiteError,
+    default_output_path,
     detect_website,
+    normalize_product_url,
 )
 
 
@@ -33,6 +35,40 @@ class DetectWebsiteTests(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     detect_website(url)
 
+    def test_normalizes_product_urls_and_removes_fragments(self):
+        self.assertEqual(
+            normalize_product_url("www.basalam.com/product/123#reviews"),
+            "https://www.basalam.com/product/123",
+        )
+        self.assertEqual(
+            normalize_product_url("https://taaghche.com/book/123?ref=share#comments"),
+            "https://taaghche.com/book/123?ref=share",
+        )
+
+    def test_trustpilot_requires_a_company_review_page(self):
+        with self.assertRaisesRegex(ValueError, "الگوی /review/"):
+            normalize_product_url("https://trustpilot.com/")
+        self.assertEqual(
+            normalize_product_url("https://www.trustpilot.com/review/example.com"),
+            "https://www.trustpilot.com/review/example.com",
+        )
+
+    def test_default_output_is_stable_and_unique_per_url(self):
+        first = default_output_path("https://basalam.com/product/123")
+        same = default_output_path("https://basalam.com/product/123")
+        other = default_output_path("https://basalam.com/product/456")
+        self.assertEqual(first, same)
+        self.assertNotEqual(first, other)
+        self.assertIn("data/basalam/products", first.as_posix())
+
+    def test_invalid_review_limit_is_rejected_before_loading_a_scraper(self):
+        from src.sentiment_analysis.scraping.manager import extract_reviews
+
+        with patch("src.sentiment_analysis.scraping.manager.importlib.import_module") as loader:
+            with self.assertRaisesRegex(ValueError, "بزرگ‌تر از صفر"):
+                extract_reviews("https://basalam.com/product/123", max_reviews=0)
+        loader.assert_not_called()
+
     def test_dispatches_url_to_matching_scraper(self):
         fake_frame = ["review"]
         fake_module = SimpleNamespace(scrape_reviews=lambda url, **kwargs: fake_frame)
@@ -60,7 +96,7 @@ class DetectWebsiteTests(unittest.TestCase):
         self.assertIs(result, fake_frame)
         scraper.assert_called_once_with(
             "https://www.trustpilot.com/review/example.com",
-            output_path=None,
+            output_path=default_output_path("https://www.trustpilot.com/review/example.com", "trustpilot"),
             headless=False,
             minimum_rating_coverage=0.9,
             max_reviews=1200,

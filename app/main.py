@@ -78,10 +78,13 @@ def main() -> int:
                 minimum_rating_coverage=args.minimum_rating_coverage,
                 max_reviews=args.max_reviews,
             )
-        except (ValueError, ImportError, AttributeError, RuntimeError) as exc:
+        except Exception as exc:
             print(f"خطا در استخراج: {exc}", file=sys.stderr)
             return 2
         print(f"تعداد نظرات استخراج‌شده: {len(website_frame)}")
+        from src.sentiment_analysis.scraping.manager import default_output_path
+
+        print(f"فایل خروجی: {args.output or default_output_path(url)}")
         return 0
 
     script = SCRAPERS[args.source]

@@ -3,10 +3,13 @@
 from __future__ import annotations
 
 import argparse
+import hashlib
 import importlib
+import re
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Callable
-from urllib.parse import urlsplit
+from urllib.parse import unquote, urlsplit, urlunsplit
 
 
 class UnsupportedWebsiteError(ValueError):
@@ -38,6 +41,8 @@ def detect_website(url: str) -> str:
     parsed = urlsplit(candidate)
     if parsed.scheme not in {"http", "https"} or not parsed.hostname:
         raise ValueError("آدرس واردشده معتبر نیست؛ یک URL با http یا https وارد کنید.")
+    if parsed.username or parsed.password:
+        raise ValueError("آدرس نباید شامل نام کاربری یا گذرواژه باشد.")
 
     host = parsed.hostname.lower().rstrip(".")
     for target in TARGETS:
@@ -45,6 +50,39 @@ def detect_website(url: str) -> str:
             return target.name
     supported = ", ".join(domain for target in TARGETS for domain in target.domains)
     raise UnsupportedWebsiteError(f"این سایت پشتیبانی نمی‌شود. دامنه‌های پشتیبانی‌شده: {supported}")
+
+
+def normalize_product_url(url: str) -> str:
+    """Normalize a supported product/review URL and reject non-content pages."""
+    candidate = url.strip() if isinstance(url, str) else ""
+    if not candidate:
+        raise ValueError("آدرس صفحه خالی است.")
+    if "://" not in candidate:
+        candidate = f"https://{candidate}"
+
+    parsed = urlsplit(candidate)
+    website = detect_website(candidate)
+    path_parts = [unquote(part).strip() for part in parsed.path.split("/") if part.strip()]
+
+    if website == "trustpilot" and (len(path_parts) < 2 or path_parts[0].casefold() != "review"):
+        raise ValueError("Trustpilot در این پروژه صفحه نظرات شرکت با الگوی /review/ را می‌پذیرد، نه لینک محصول فروشگاهی.")
+    if not path_parts:
+        raise ValueError("لینک صفحه اصلی سایت است؛ لینک مستقیم محصول یا صفحه نظرات را وارد کنید.")
+
+    return urlunsplit((parsed.scheme, parsed.netloc, parsed.path.rstrip("/") or "/", parsed.query, ""))
+
+
+def default_output_path(url: str, website: str | None = None) -> Path:
+    """Create a deterministic per-product output path to avoid overwriting datasets."""
+    normalized_url = normalize_product_url(url)
+    website = website or detect_website(normalized_url)
+    parsed = urlsplit(normalized_url)
+    meaningful_parts = [part for part in unquote(parsed.path).split("/") if part]
+    slug = re.sub(r"[^\w-]+", "-", meaningful_parts[-1], flags=re.UNICODE).strip("-_")
+    slug = (slug or website)[:48].lower()
+    digest = hashlib.sha256(normalized_url.encode("utf-8")).hexdigest()[:10]
+    collection = "companies" if website == "trustpilot" else "products"
+    return Path("data") / website / collection / f"{slug}-{digest}.csv"
 
 
 def extract_reviews(
@@ -60,12 +98,17 @@ def extract_reviews(
     Scrapers continue until the website reports that no further reviews exist,
     unless the caller supplies an explicit maximum review count.
     """
+    url = normalize_product_url(url)
     website = detect_website(url)
+    if max_reviews is not None and max_reviews < 1:
+        raise ValueError("max_reviews باید عددی بزرگ‌تر از صفر باشد.")
+    if not 0 < minimum_rating_coverage <= 1:
+        raise ValueError("minimum_rating_coverage باید بزرگ‌تر از صفر و حداکثر ۱ باشد.")
     target = next(item for item in TARGETS if item.name == website)
     module = importlib.import_module(target.module, package=__package__)
     scraper: Callable = getattr(module, "scrape_reviews")
     options = {
-        "output_path": output_path,
+        "output_path": output_path or default_output_path(url, website),
         "headless": headless,
         "max_reviews": max_reviews,
     }
@@ -86,7 +129,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--max-reviews", type=int)
     args = parser.parse_args(argv)
 
-    url = args.url or input("لینک صفحه محصول/کتاب/نظرات را وارد کنید: ").strip()
+    url = args.url or input("لینک محصول یا صفحه نظرات را وارد کنید: ").strip()
     try:
         website = detect_website(url)
         print(f"سایت شناسایی‌شده: {website}")
@@ -97,10 +140,11 @@ def main(argv: list[str] | None = None) -> int:
             minimum_rating_coverage=args.minimum_rating_coverage,
             max_reviews=args.max_reviews,
         )
-    except (ValueError, ImportError, AttributeError, RuntimeError) as exc:
+    except Exception as exc:
         parser.exit(2, f"خطا در استخراج: {exc}\n")
 
     print(f"استخراج پایان یافت؛ تعداد نظرات دریافت‌شده: {len(frame)}")
+    print(f"فایل خروجی: {args.output or default_output_path(url)}")
     return 0
 
 
