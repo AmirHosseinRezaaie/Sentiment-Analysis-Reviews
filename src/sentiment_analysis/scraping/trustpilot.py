@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import hashlib
 import logging
-import os
 import re
 from pathlib import Path
 from typing import Any
@@ -125,8 +124,9 @@ def _raise_if_access_blocked(page_source: str) -> None:
     )
     if any(marker in page_source.casefold() for marker in blocked_markers):
         raise RuntimeError(
-            "Trustpilot blocked this automated request. No data was saved; "
-            "use an approved access method or contact Trustpilot support."
+            "Trustpilot blocked this automated request. No complete dataset was saved; "
+            "any partial checkpoint remains separate. "
+            "Use an approved access method or contact Trustpilot support."
         )
 
 
@@ -155,27 +155,21 @@ def scrape_reviews(
 ) -> "pd.DataFrame":
     """Collect reviews and atomically save only a sufficiently rated dataset."""
     import pandas as pd
-    from selenium import webdriver
-    from selenium.webdriver.chrome.options import Options
-    from selenium.common.exceptions import WebDriverException
     from selenium.webdriver.support.ui import WebDriverWait
+
+    from .common import (
+        atomic_write_csv,
+        checkpoint_path,
+        create_chrome_driver,
+        validate_max_reviews,
+    )
 
     if not 0 < minimum_rating_coverage <= 1:
         raise ValueError("minimum_rating_coverage must be greater than 0 and at most 1")
-    if max_reviews is not None and max_reviews < 1:
-        raise ValueError("max_reviews must be a positive integer")
-
-    options = Options()
-    if headless:
-        options.add_argument("--headless=new")
-    options.add_argument("--window-size=1280,900")
-    try:
-        driver = webdriver.Chrome(options=options)
-    except WebDriverException as exc:
-        raise RuntimeError(
-            "Could not start ChromeDriver. Install a driver compatible with the installed Chrome version."
-        ) from exc
+    validate_max_reviews(max_reviews)
+    driver = create_chrome_driver(headless=headless, wait_seconds=wait_seconds)
     destination = Path(output_path) if output_path else Path("data/trustpilot") / "reviews.csv"
+    partial = checkpoint_path(destination)
     collected: dict[str, dict[str, Any]] = {}
     visited_pages: set[str] = set()
 
@@ -196,10 +190,14 @@ def scrape_reviews(
             )
             _raise_if_access_blocked(driver.page_source)
             page_reviews = parse_review_html(driver.page_source)
+            previous_count = len(collected)
             for review in page_reviews:
                 collected.setdefault(review["id"], review)
                 if max_reviews is not None and len(collected) >= max_reviews:
                     break
+
+            if len(collected) > previous_count:
+                atomic_write_csv(pd.DataFrame(collected.values()), partial)
 
             LOGGER.info("Trustpilot reviews collected: %d (page %d)", len(collected), len(visited_pages))
 
@@ -227,16 +225,14 @@ def scrape_reviews(
             frame.to_dict(orient="records"), minimum_rating_coverage
         )
 
-        destination.parent.mkdir(parents=True, exist_ok=True)
-        temporary_path = destination.with_name(destination.name + ".tmp")
-        try:
-            frame.to_csv(temporary_path, index=False, encoding="utf-8-sig")
-            os.replace(temporary_path, destination)
-        finally:
-            if temporary_path.exists():
-                temporary_path.unlink()
+        atomic_write_csv(frame, destination)
+        partial.unlink(missing_ok=True)
         LOGGER.info("Saved %d Trustpilot reviews with %.1f%% rating coverage", len(frame), rating_coverage * 100)
         return frame
+    except Exception:
+        if collected:
+            atomic_write_csv(pd.DataFrame(collected.values()), partial)
+        raise
     finally:
         driver.quit()
 

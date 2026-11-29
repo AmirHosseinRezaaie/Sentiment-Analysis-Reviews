@@ -35,6 +35,9 @@ def main() -> int:
 
     scraper_parser = commands.add_parser("scrape", help="Run an existing website scraper.")
     scraper_parser.add_argument("source", choices=SCRAPERS)
+    scraper_parser.add_argument("--output", help="Optional CSV output path")
+    scraper_parser.add_argument("--headless", action="store_true", help="Run Chrome without a visible window")
+    scraper_parser.add_argument("--max-reviews", type=int, help="Optional maximum number of reviews")
 
     url_scraper_parser = commands.add_parser(
         "scrape-url",
@@ -84,7 +87,14 @@ def main() -> int:
     script = SCRAPERS[args.source]
     if not script.is_file():
         parser.error(f"Scraper not found: {script}")
-    return subprocess.call([sys.executable, str(script)], cwd=ROOT)
+    command = [sys.executable, "-m", f"src.sentiment_analysis.scraping.{args.source}"]
+    if args.output:
+        command.extend(["--output", args.output])
+    if args.headless:
+        command.append("--headless")
+    if args.max_reviews is not None:
+        command.extend(["--max-reviews", str(args.max_reviews)])
+    return subprocess.call(command, cwd=ROOT)
 
 
 if __name__ == "__main__":

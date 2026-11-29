@@ -1,6 +1,6 @@
 import unittest
 
-from src.sentiment_analysis.scraping.basalam import _review_id, parse_review_cards
+from src.sentiment_analysis.scraping.basalam import _normalize, _review_id, parse_review_cards
 
 
 class FakeElement:
@@ -16,6 +16,11 @@ class FakeSection(FakeElement):
     pass
 
 
+class FakeDriver:
+    def execute_script(self, script, section):
+        return [{"name": "reviewer", "date": "1404/01/01", "comment": "good product", "stars": 5}]
+
+
 class BasalamReviewIdentityTests(unittest.TestCase):
     def test_review_id_is_stable_across_processes(self):
         first = _review_id("کاربر", "۱۴۰۴/۰۱/۰۱", 5, "نظر نمونه")
@@ -27,6 +32,21 @@ class BasalamReviewIdentityTests(unittest.TestCase):
         first = _review_id("کاربر", "۱۴۰۴/۰۱/۰۱", 5, "نظر نمونه")
         second = _review_id("کاربر", "۱۴۰۴/۰۱/۰۱", 4, "نظر نمونه")
         self.assertNotEqual(first, second)
+
+    def test_review_id_normalizes_whitespace(self):
+        self.assertEqual(
+            _review_id(" user ", " date ", 5, "a  review"),
+            _review_id("user", "date", 5, "a review"),
+        )
+
+    def test_normalize_collapses_multiline_text(self):
+        self.assertEqual(_normalize(" first\n  second "), "first second")
+
+    def test_fast_dom_parser_extracts_all_fields_in_one_script_call(self):
+        reviews = parse_review_cards(FakeSection(), FakeDriver())
+        self.assertEqual(len(reviews), 1)
+        self.assertEqual(reviews[0]["امتیاز"], 5)
+        self.assertEqual(reviews[0]["متن نظر"], "good product")
 
     def test_review_card_fields_are_extracted(self):
         card = FakeElement(elements={

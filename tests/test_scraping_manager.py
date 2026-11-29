@@ -66,6 +66,28 @@ class DetectWebsiteTests(unittest.TestCase):
             max_reviews=1200,
         )
 
+    def test_passes_shared_options_to_basalam_and_taaghche(self):
+        from src.sentiment_analysis.scraping.manager import extract_reviews
+
+        for url, expected_module in (
+            ("https://basalam.com/product/1", ".basalam"),
+            ("https://taaghche.com/book/1", ".taaghche"),
+        ):
+            scraper = Mock(return_value=["review"])
+            fake_module = SimpleNamespace(scrape_reviews=scraper)
+            with self.subTest(url=url), patch(
+                "src.sentiment_analysis.scraping.manager.importlib.import_module",
+                return_value=fake_module,
+            ) as loader:
+                extract_reviews(url, output_path="reviews.csv", headless=True, max_reviews=50)
+            loader.assert_called_once_with(expected_module, package="src.sentiment_analysis.scraping")
+            scraper.assert_called_once_with(
+                url,
+                output_path="reviews.csv",
+                headless=True,
+                max_reviews=50,
+            )
+
 
 if __name__ == "__main__":
     unittest.main()

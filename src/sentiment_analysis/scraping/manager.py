@@ -57,22 +57,21 @@ def extract_reviews(
 ):
     """Dispatch a URL to its site-specific scraper and return its DataFrame.
 
-    Scrapers continue until the website reports that no further reviews exist;
-    there is deliberately no review-count limit in this manager.
+    Scrapers continue until the website reports that no further reviews exist,
+    unless the caller supplies an explicit maximum review count.
     """
     website = detect_website(url)
     target = next(item for item in TARGETS if item.name == website)
     module = importlib.import_module(target.module, package=__package__)
     scraper: Callable = getattr(module, "scrape_reviews")
+    options = {
+        "output_path": output_path,
+        "headless": headless,
+        "max_reviews": max_reviews,
+    }
     if website == "trustpilot":
-        return scraper(
-            url,
-            output_path=output_path,
-            headless=headless,
-            minimum_rating_coverage=minimum_rating_coverage,
-            max_reviews=max_reviews,
-        )
-    return scraper(url, output_path=output_path, headless=headless)
+        options["minimum_rating_coverage"] = minimum_rating_coverage
+    return scraper(url, **options)
 
 
 def main(argv: list[str] | None = None) -> int:

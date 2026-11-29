@@ -152,6 +152,18 @@ python -m app.main scrape-url "https://taaghche.com/book/..." --headless
 python -m app.main scrape-url "https://www.trustpilot.com/review/example.com"
 ```
 
+برای کنترل تعداد رکوردها یا مسیر خروجی می‌توانید از گزینه‌های مشترک استفاده کنید:
+
+```bash
+python -m app.main scrape-url "https://basalam.com/..." --headless --max-reviews 2000 --output data/basalam/reviews.csv
+python -m app.main scrape-url "https://taaghche.com/book/..." --headless --max-reviews 2000
+python -m app.main scrape-url "https://www.trustpilot.com/review/example.com" --headless --max-reviews 1200
+```
+
+اسکرپرهای سه سایت از تنظیمات مشترک Chrome، بارگذاری سریع‌تر صفحه (`eager`)، غیرفعال‌کردن تصاویر غیرضروری، شناسه‌گذاری پایدار و ذخیره اتمیک استفاده می‌کنند. استخراج باسلام با فهرست مجازی و اسکرول مرحله‌ای کار می‌کند؛ طاقچه از دکمه صفحه‌بندی «نظرات بیشتر» استفاده می‌کند؛ Trustpilot نیز صفحه‌بندی لینک‌محور خود را حفظ می‌کند. برای اجرای نامحدود، `--max-reviews` را حذف کنید.
+
+در طول استخراج، پیشرفت در فایل جداگانه‌ای با پسوند `partial.csv` ذخیره می‌شود. اگر بارگذاری ناقص یا با خطا متوقف شود، فایل نهایی قبلی دست‌نخورده می‌ماند و checkpoint برای بررسی یا بازیابی باقی می‌ماند. فایل partial را به‌عنوان دیتاست کامل وارد آموزش نکنید.
+
 اجرای scraperها به Chrome و ChromeDriver سازگار نیاز دارد. ساختار HTML وب‌سایت‌ها ممکن است تغییر کند و selectorهای استخراج باید متناسب با آن به‌روزرسانی شوند.
 
 ## اجرای رابط کاربری
