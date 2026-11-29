@@ -172,6 +172,31 @@ python -m app.main scrape-url "https://www.trustpilot.com/review/example.com" --
 
 اجرای scraperها به Chrome و ChromeDriver سازگار نیاز دارد. ساختار HTML وب‌سایت‌ها ممکن است تغییر کند و selectorهای استخراج باید متناسب با آن به‌روزرسانی شوند.
 
+اگر Selenium نتوانست ChromeDriver سازگار را دریافت کند، مسیر فایل اجرایی درایور را در متغیر محیطی `CHROMEDRIVER_PATH` قرار دهید. نسخه ChromeDriver باید با نسخه Chrome نصب‌شده سازگار باشد؛ درایور قدیمی مشکل را حل نمی‌کند.
+
+```powershell
+$env:CHROMEDRIVER_PATH = "C:\tools\chromedriver.exe"
+python -m app.main scrape-url "https://taaghche.com/book/54131/..." --headless
+```
+
+### دیتاست آزمایشی و استانداردسازی
+
+برای آزمایش پایپ‌لاین بدون نسبت‌دادن داده ساختگی به کاربران واقعی، یک مجموعه مصنوعی چند هزار ردیفی بسازید. این مجموعه شامل متن ناقص، امتیاز نامعتبر، غلط تایپی، نویز encoding، برچسب متناقض و ردیف تکراری است و تمام ردیف‌ها با `is_synthetic=true` مشخص می‌شوند.
+
+```bash
+python scripts/generate_mock_reviews.py --count 5000 --seed 20261129
+python scripts/standardize_datasets.py --include-synthetic
+```
+
+استانداردسازی، نام ستون‌های فارسی و انگلیسی را به schema مشترک تبدیل می‌کند، حروف عربی/فارسی و فاصله‌ها را یکدست می‌کند و برچسب احساس را فقط از امتیاز معتبر می‌سازد (۱ و ۲ منفی، ۴ و ۵ مثبت). امتیاز خنثی، امتیاز نامعتبر، متن خالی، نویز encoding و متن تکراری علامت می‌خورند و از فایل آموزش کنار گذاشته می‌شوند. هیچ ردیفی بی‌ردپا حذف نمی‌شود.
+
+- `data/standardized/standardized_reviews.csv`: تمام ردیف‌های استانداردشده همراه با پرچم‌های کیفیت
+- `data/standardized/training_reviews.csv`: فقط ردیف‌های مناسب آموزش دودویی
+- `data/standardized/quarantine_reviews.csv`: ردیف‌هایی که نیاز به بررسی دارند
+- `data/standardized/standardization_report.json`: آمار ورودی، خروجی و توزیع برچسب‌ها
+
+برای استانداردسازی داده‌های خام واقعی بدون مجموعه مصنوعی، گزینه `--include-synthetic` را حذف کنید. فایل‌های داخل `quarantine/` و خروجی‌های قبلاً پاک‌سازی‌شده به‌عنوان ورودی خام دوباره وارد نمی‌شوند.
+
 ## اجرای رابط کاربری
 
 ```bash

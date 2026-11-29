@@ -1,0 +1,25 @@
+{
+  "input_files": [
+    "data/basalam/comments.csv",
+    "data/basalam/raw_reviews_all.csv",
+    "data/mock/raw_reviews.csv",
+    "data/Taaghche/raw_reviews.csv"
+  ],
+  "input_rows": 9508,
+  "training_rows": 5019,
+  "quarantined_rows": 4489,
+  "synthetic_rows": 5197,
+  "duplicate_rows": 3852,
+  "rating_distribution": {
+    "5": 4811,
+    "4": 1939,
+    "1": 945,
+    "3": 942,
+    "2": 796,
+    "<NA>": 75
+  },
+  "sentiment_distribution_training": {
+    "1": 4121,
+    "0": 898
+  }
+}
