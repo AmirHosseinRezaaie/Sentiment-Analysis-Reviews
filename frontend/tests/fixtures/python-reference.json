@@ -1,0 +1,274 @@
+{
+  "samples": [
+    {
+      "text": "کیفیت این محصول عالی بود و از خریدم خیلی راضی هستم",
+      "model": "Logistic Regression",
+      "python_prediction": 1,
+      "python_decision": 1.95983714666087,
+      "python_probability": 0.8765153268875684,
+      "processed": "کیفیت محصول عالی خریدم راضی هستم",
+      "feature_count": 8
+    },
+    {
+      "text": "کیفیت این محصول عالی بود و از خریدم خیلی راضی هستم",
+      "model": "Linear SVM",
+      "python_prediction": 1,
+      "python_decision": 1.3244979157749952,
+      "python_probability": null,
+      "processed": "کیفیت محصول عالی خریدم راضی هستم",
+      "feature_count": 8
+    },
+    {
+      "text": "کیفیت این محصول عالی بود و از خریدم خیلی راضی هستم",
+      "model": "MultinomialNB",
+      "python_prediction": 1,
+      "python_decision": null,
+      "python_probability": 0.8378769868787322,
+      "processed": "کیفیت محصول عالی خریدم راضی هستم",
+      "feature_count": 8
+    },
+    {
+      "text": "کیفیت این محصول بسیار ضعیف و خراب بود و اصلا راضی نیستم",
+      "model": "Logistic Regression",
+      "python_prediction": 1,
+      "python_decision": 0.31075425737652596,
+      "python_probability": 0.5770693561171981,
+      "processed": "کیفیت محصول بسیار ضعیف خراب اصلا راضی نیستم",
+      "feature_count": 7
+    },
+    {
+      "text": "کیفیت این محصول بسیار ضعیف و خراب بود و اصلا راضی نیستم",
+      "model": "Linear SVM",
+      "python_prediction": 1,
+      "python_decision": 0.12544192147738892,
+      "python_probability": null,
+      "processed": "کیفیت محصول بسیار ضعیف خراب اصلا راضی نیستم",
+      "feature_count": 7
+    },
+    {
+      "text": "کیفیت این محصول بسیار ضعیف و خراب بود و اصلا راضی نیستم",
+      "model": "MultinomialNB",
+      "python_prediction": 0,
+      "python_decision": null,
+      "python_probability": 0.3158330431503464,
+      "processed": "کیفیت محصول بسیار ضعیف خراب اصلا راضی نیستم",
+      "feature_count": 7
+    },
+    {
+      "text": "این کتاب را دوست داشتم و خواندنش لذت بخش بود",
+      "model": "Logistic Regression",
+      "python_prediction": 0,
+      "python_decision": -0.5630710288119355,
+      "python_probability": 0.3628371811094121,
+      "processed": "کتاب دوست داشتم خواندنش لذت بخش",
+      "feature_count": 1
+    },
+    {
+      "text": "این کتاب را دوست داشتم و خواندنش لذت بخش بود",
+      "model": "Linear SVM",
+      "python_prediction": 0,
+      "python_decision": -0.13753622917144898,
+      "python_probability": null,
+      "processed": "کتاب دوست داشتم خواندنش لذت بخش",
+      "feature_count": 1
+    },
+    {
+      "text": "این کتاب را دوست داشتم و خواندنش لذت بخش بود",
+      "model": "MultinomialNB",
+      "python_prediction": 0,
+      "python_decision": null,
+      "python_probability": 0.24366510247212456,
+      "processed": "کتاب دوست داشتم خواندنش لذت بخش",
+      "feature_count": 1
+    },
+    {
+      "text": "بسته بندی دیر رسید و محصول خراب بود",
+      "model": "Logistic Regression",
+      "python_prediction": 1,
+      "python_decision": 1.3026893033105251,
+      "python_probability": 0.7862872404644209,
+      "processed": "بسته بندی دیر رسید محصول خراب",
+      "feature_count": 7
+    },
+    {
+      "text": "بسته بندی دیر رسید و محصول خراب بود",
+      "model": "Linear SVM",
+      "python_prediction": 1,
+      "python_decision": 0.6365321474241461,
+      "python_probability": null,
+      "processed": "بسته بندی دیر رسید محصول خراب",
+      "feature_count": 7
+    },
+    {
+      "text": "بسته بندی دیر رسید و محصول خراب بود",
+      "model": "MultinomialNB",
+      "python_prediction": 1,
+      "python_decision": null,
+      "python_probability": 0.8273890856045925,
+      "processed": "بسته بندی دیر رسید محصول خراب",
+      "feature_count": 7
+    },
+    {
+      "text": "این محصول کیفیت مناسبی ندارد و خرید آن را پیشنهاد نمی‌کنم",
+      "model": "Logistic Regression",
+      "python_prediction": 1,
+      "python_decision": 0.38263308717828914,
+      "python_probability": 0.5945080142429364,
+      "processed": "محصول کیفیت مناسبی ندارد خرید پیشنهاد نمی‌کنم",
+      "feature_count": 8
+    },
+    {
+      "text": "این محصول کیفیت مناسبی ندارد و خرید آن را پیشنهاد نمی‌کنم",
+      "model": "Linear SVM",
+      "python_prediction": 1,
+      "python_decision": 0.3931351398033635,
+      "python_probability": null,
+      "processed": "محصول کیفیت مناسبی ندارد خرید پیشنهاد نمی‌کنم",
+      "feature_count": 8
+    },
+    {
+      "text": "این محصول کیفیت مناسبی ندارد و خرید آن را پیشنهاد نمی‌کنم",
+      "model": "MultinomialNB",
+      "python_prediction": 0,
+      "python_decision": null,
+      "python_probability": 0.342886606524334,
+      "processed": "محصول کیفیت مناسبی ندارد خرید پیشنهاد نمی‌کنم",
+      "feature_count": 8
+    },
+    {
+      "text": "ارسال به موقع بود و بسته بندی خوب بود",
+      "model": "Logistic Regression",
+      "python_prediction": 1,
+      "python_decision": 2.5234414204513307,
+      "python_probability": 0.925768898956341,
+      "processed": "ارسال موقع بسته بندی خوب",
+      "feature_count": 9
+    },
+    {
+      "text": "ارسال به موقع بود و بسته بندی خوب بود",
+      "model": "Linear SVM",
+      "python_prediction": 1,
+      "python_decision": 1.2431281311442919,
+      "python_probability": null,
+      "processed": "ارسال موقع بسته بندی خوب",
+      "feature_count": 9
+    },
+    {
+      "text": "ارسال به موقع بود و بسته بندی خوب بود",
+      "model": "MultinomialNB",
+      "python_prediction": 1,
+      "python_decision": null,
+      "python_probability": 0.9864692442425389,
+      "processed": "ارسال موقع بسته بندی خوب",
+      "feature_count": 9
+    },
+    {
+      "text": "تجربه معمولی بود و نکته خاصی نداشت",
+      "model": "Logistic Regression",
+      "python_prediction": 0,
+      "python_decision": -0.41172693292107404,
+      "python_probability": 0.39849810741121666,
+      "processed": "تجربه معمولی نکته خاصی نداشت",
+      "feature_count": 3
+    },
+    {
+      "text": "تجربه معمولی بود و نکته خاصی نداشت",
+      "model": "Linear SVM",
+      "python_prediction": 0,
+      "python_decision": -0.27041772755368565,
+      "python_probability": null,
+      "processed": "تجربه معمولی نکته خاصی نداشت",
+      "feature_count": 3
+    },
+    {
+      "text": "تجربه معمولی بود و نکته خاصی نداشت",
+      "model": "MultinomialNB",
+      "python_prediction": 0,
+      "python_decision": null,
+      "python_probability": 0.3649595907850133,
+      "processed": "تجربه معمولی نکته خاصی نداشت",
+      "feature_count": 3
+    },
+    {
+      "text": "كیفیت عالی بود 😍 و از خریدم راضی هستم!",
+      "model": "Logistic Regression",
+      "python_prediction": 1,
+      "python_decision": 1.5525680926343193,
+      "python_probability": 0.8252843347570111,
+      "processed": "کیفیت عالی خریدم راضی هستم",
+      "feature_count": 7
+    },
+    {
+      "text": "كیفیت عالی بود 😍 و از خریدم راضی هستم!",
+      "model": "Linear SVM",
+      "python_prediction": 1,
+      "python_decision": 1.0950969025403858,
+      "python_probability": null,
+      "processed": "کیفیت عالی خریدم راضی هستم",
+      "feature_count": 7
+    },
+    {
+      "text": "كیفیت عالی بود 😍 و از خریدم راضی هستم!",
+      "model": "MultinomialNB",
+      "python_prediction": 1,
+      "python_decision": null,
+      "python_probability": 0.7505931503360597,
+      "processed": "کیفیت عالی خریدم راضی هستم",
+      "feature_count": 7
+    },
+    {
+      "text": "کیفیت محصول افتضاح بود؛ اصلاً پیشنهاد نمی‌کنم.",
+      "model": "Logistic Regression",
+      "python_prediction": 0,
+      "python_decision": -0.052969003662312664,
+      "python_probability": 0.4867608443815266,
+      "processed": "کیفیت محصول افتضاح بود؛ اصلاً پیشنهاد نمی‌کنم",
+      "feature_count": 7
+    },
+    {
+      "text": "کیفیت محصول افتضاح بود؛ اصلاً پیشنهاد نمی‌کنم.",
+      "model": "Linear SVM",
+      "python_prediction": 1,
+      "python_decision": 0.008246270222893759,
+      "python_probability": null,
+      "processed": "کیفیت محصول افتضاح بود؛ اصلاً پیشنهاد نمی‌کنم",
+      "feature_count": 7
+    },
+    {
+      "text": "کیفیت محصول افتضاح بود؛ اصلاً پیشنهاد نمی‌کنم.",
+      "model": "MultinomialNB",
+      "python_prediction": 0,
+      "python_decision": null,
+      "python_probability": 0.29203798154895905,
+      "processed": "کیفیت محصول افتضاح بود؛ اصلاً پیشنهاد نمی‌کنم",
+      "feature_count": 7
+    },
+    {
+      "text": "این کتاب ها واقعا عالی بودند و می خواهم دوباره بخوانمش",
+      "model": "Logistic Regression",
+      "python_prediction": 1,
+      "python_decision": 1.280226960602509,
+      "python_probability": 0.7824884076622699,
+      "processed": "کتاب‌ها واقعا عالی بودند می‌خواهم دوباره بخوانمش",
+      "feature_count": 5
+    },
+    {
+      "text": "این کتاب ها واقعا عالی بودند و می خواهم دوباره بخوانمش",
+      "model": "Linear SVM",
+      "python_prediction": 1,
+      "python_decision": 0.8284663517417652,
+      "python_probability": null,
+      "processed": "کتاب‌ها واقعا عالی بودند می‌خواهم دوباره بخوانمش",
+      "feature_count": 5
+    },
+    {
+      "text": "این کتاب ها واقعا عالی بودند و می خواهم دوباره بخوانمش",
+      "model": "MultinomialNB",
+      "python_prediction": 1,
+      "python_decision": null,
+      "python_probability": 0.8202181351336744,
+      "processed": "کتاب‌ها واقعا عالی بودند می‌خواهم دوباره بخوانمش",
+      "feature_count": 5
+    }
+  ]
+}

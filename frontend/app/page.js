@@ -1,7 +1,7 @@
 'use client';
 
 import { useEffect, useState } from 'react';
-import { predictDemoSentiment } from './demo-predictor.mjs';
+import { predictSentiment } from './sentiment-predictor.mjs';
 
 const chapters = [
   { id: 'scraping', number: '۰۱', title: 'جمع‌آوری دیدگاه‌ها', short: 'استخراج از وب' },
@@ -14,10 +14,9 @@ const chapters = [
 ];
 
 const models = {
-  'Logistic Regression': { title: 'رگرسیون لجستیک', detail: 'احتمال تعلق متن به هر کلاس را با یک مرز تصمیم یاد می‌گیرد.', positive: 1.12, negative: 1.05, tag: 'مرز تصمیم' },
-  'Linear SVM': { title: 'ماشین بردار پشتیبان', detail: 'به‌دنبال مرزی با بیشترین فاصله میان نمونه‌های دو کلاس است.', positive: 1.2, negative: 1.14, tag: 'بیشترین حاشیه' },
-  'MultinomialNB': { title: 'بیز ساده چندجمله‌ای', detail: 'با احتمال رخداد واژه‌ها، محتمل‌ترین کلاس را انتخاب می‌کند.', positive: 0.96, negative: 1.08, tag: 'احتمال واژه‌ها' },
-  RandomForest: { title: 'جنگل تصادفی', detail: 'رأی چندین درخت تصمیم را ترکیب می‌کند؛ گزینه‌ای برای آزمایش‌های بعدی پروژه.', positive: 1.05, negative: 1.02, tag: 'رأی درخت‌ها' },
+  'Logistic Regression': { title: 'رگرسیون لجستیک', detail: 'مدل آموزش‌دیده با خروجی احتمال کلاس مثبت.' },
+  'Linear SVM': { title: 'ماشین بردار پشتیبان', detail: 'مدل آموزش‌دیده با امتیاز فاصله از مرز تصمیم.' },
+  'MultinomialNB': { title: 'بیز ساده چندجمله‌ای', detail: 'مدل آموزش‌دیده با احتمال‌های بیزی کلاس‌ها.' },
 };
 
 function Icon({ name, size = 20 }) {
@@ -86,19 +85,20 @@ function ResultsScene() {
   return <div className="results-scene"><div className="result-warning"><span>!</span><p>اعداد زیر از فایل مقایسه موجود در مخزن خوانده شده‌اند و باید با ارزیابی یکسان دوباره اعتبارسنجی شوند.</p></div><div className="metric-cards"><div><small>Accuracy</small><b>۶۶.۸٪</b><span>درصد پیش‌بینی درست</span></div><div><small>F1-score</small><b>۷۹.۶٪</b><span>میانگین دقت و بازیابی کلاس مثبت</span></div></div><div className="compare-list">{rows.map(r=><div className="compare-row" key={r.name}><div><b>{r.name}</b><span>{r.acc.toFixed(2)}%</span></div><div className="compare-track"><i style={{width:`${r.acc}%`}}/></div></div>)}</div><div className="result-foot">منبع: <code>models/model_comparison.csv</code></div></div>;
 }
 
-function PlaygroundScene({ prediction, textValue, setTextValue, model, setModel, maxFeatures, setMaxFeatures, testSize, setTestSize, ngram, setNgram, onPredict }) {
-  return <div className="playground-scene"><div className="play-head"><span className="play-pulse"/> LIVE PLAYGROUND <span>تنظیمات قابل تغییر</span></div><label className="field-label" htmlFor="model-select">مدل یادگیری ماشین</label><select id="model-select" value={model} onChange={e=>setModel(e.target.value)}>{Object.entries(models).map(([key,v])=><option key={key} value={key}>{v.title}{key==='RandomForest'?' · آزمایشی':''}</option>)}</select><div className="range-line"><label htmlFor="features-range">تعداد ویژگی‌های TF–IDF</label><b>{Number(maxFeatures).toLocaleString('fa-IR')}</b></div><input id="features-range" type="range" min="1000" max="12000" step="500" value={maxFeatures} onChange={e=>setMaxFeatures(Number(e.target.value))}/><div className="range-line"><label htmlFor="test-range">سهم داده آزمون</label><b>{testSize}٪</b></div><input id="test-range" type="range" min="10" max="35" step="5" value={testSize} onChange={e=>setTestSize(Number(e.target.value))}/><label className="field-label" htmlFor="ngram-select">محدوده واژه‌ها (N-gram)</label><select id="ngram-select" value={ngram} onChange={e=>setNgram(e.target.value)}><option value="1">Unigram (تک‌واژه)</option><option value="2">Unigram + Bigram</option><option value="3">تا Trigram</option></select><div className="play-divider"/><label className="field-label" htmlFor="review-input">یک نظر بنویسید و احساس آن را پیش‌بینی کنید</label><textarea id="review-input" value={textValue} onChange={e=>setTextValue(e.target.value)} maxLength={240} placeholder="مثلاً: کیفیت محصول عالی بود و از خریدم خیلی راضی هستم..."/><button className="predict-button" onClick={onPredict}><Icon name="spark" size={17}/> تحلیل این دیدگاه <Icon name="arrow" size={16}/></button>{prediction&&<div className={`prediction-result ${prediction.sentiment==='مثبت'?'pred-positive':'pred-negative'}`}><div className="prediction-top"><span>{prediction.sentiment==='مثبت'?'احساس مثبت':'احساس منفی'}</span><b>{prediction.confidence}٪</b></div><div className="prediction-meter"><i style={{width:`${prediction.confidence}%`}}/></div><p>{prediction.reason}</p><small>خروجی نمایشی رابط · مدل واقعی هنوز به API متصل نشده است</small></div>}<div className="demo-disclaimer">این محیط برای نمایش تعاملات رابط ساخته شده است. تغییر تنظیمات فعلاً در پیش‌بینی شبیه‌سازی‌شده اثر می‌گذارد.</div></div>;
+function PlaygroundScene({ prediction, textValue, setTextValue, model, setModel, onPredict, onClearPrediction, modelLoading, modelError }) {
+  const resultClass = prediction?.noSignal ? 'pred-neutral' : prediction?.sentiment === 'مثبت' ? 'pred-positive' : 'pred-negative';
+  return <div className="playground-scene"><div className="play-head"><span className="play-pulse"/> TRAINED MODEL PLAYGROUND <span>{modelLoading ? 'در حال بارگذاری مدل' : 'مدل آموزش‌دیده'}</span></div><label className="field-label" htmlFor="model-select">مدل یادگیری ماشین</label><select id="model-select" value={model} onChange={e=>{setModel(e.target.value);onClearPrediction();}} disabled={modelLoading}>{Object.entries(models).map(([key,v])=><option key={key} value={key}>{v.title}</option>)}</select><p className="model-description">{models[model].detail}</p><div className="play-divider"/><label className="field-label" htmlFor="review-input">یک نظر بنویسید و احساس آن را پیش‌بینی کنید</label><textarea id="review-input" value={textValue} onChange={e=>{setTextValue(e.target.value);onClearPrediction();}} maxLength={1000} placeholder="مثلاً: کیفیت محصول عالی بود و از خریدم خیلی راضی هستم..."/><button className="predict-button" onClick={onPredict} disabled={modelLoading || !textValue.trim()}><Icon name="spark" size={17}/> تحلیل با مدل آموزش‌دیده <Icon name="arrow" size={16}/></button>{modelError&&<p className="model-error" role="alert">{modelError}</p>}{prediction&&<div className={`prediction-result ${resultClass}`} aria-live="polite"><div className="prediction-top"><span>{prediction.noSignal?'داده کافی برای پیش‌بینی نیست':`احساس ${prediction.sentiment}`}</span>{prediction.confidence!==null&&<b>{prediction.confidence}٪</b>}</div>{prediction.confidence!==null&&<div className="prediction-meter"><i style={{width:`${prediction.confidence}%`}}/></div>}<p>{prediction.reason}</p><small>{prediction.noSignal?'هیچ ویژگی شناخته‌شده‌ای از مدل فعال نشد':`ویژگی‌های استفاده‌شده: ${prediction.featureCount} · امتیاز تصمیم: ${prediction.decisionScore}`}</small></div>}<div className="demo-disclaimer">پیش‌بینی با پارامترهای واقعی مدل‌های ذخیره‌شده scikit-learn و بردارساز TF–IDF انجام می‌شود. کیفیت خروجی همچنان به داده‌های زمان آموزش وابسته است.</div></div>;
 }
 
 export default function Home() {
   const [active, setActive] = useState('scraping');
-  const [model, setModel] = useState('Logistic Regression');
+  const [model, setModel] = useState('MultinomialNB');
   const [sceneModel, setSceneModel] = useState('Logistic Regression');
-  const [maxFeatures, setMaxFeatures] = useState(5000);
-  const [testSize, setTestSize] = useState(20);
-  const [ngram, setNgram] = useState('2');
   const [textValue, setTextValue] = useState('کیفیت این محصول عالی بود و از خریدم خیلی راضی هستم.');
   const [prediction, setPrediction] = useState(null);
+  const [modelBundle, setModelBundle] = useState(null);
+  const [modelLoading, setModelLoading] = useState(true);
+  const [modelError, setModelError] = useState('');
 
   useEffect(() => {
     const nodes = document.querySelectorAll('[data-chapter]');
@@ -111,13 +111,39 @@ export default function Home() {
   }, []);
 
   useEffect(() => {
-    if (prediction) {
-      setPrediction(predictDemoSentiment({ text: textValue, model, maxFeatures, testSize, ngram }));
-    }
-  }, [model, maxFeatures, testSize, ngram, textValue]);
+    let activeRequest = true;
+    fetch(new URL('models/sentiment-models.json', window.location.href))
+      .then(response => {
+        if (!response.ok) throw new Error(`HTTP ${response.status}`);
+        return response.json();
+      })
+      .then(bundle => {
+        if (!activeRequest) return;
+        setModelBundle(bundle);
+        setModelLoading(false);
+        setModelError('');
+      })
+      .catch(() => {
+        if (!activeRequest) return;
+        setModelLoading(false);
+        setModelError('بارگذاری مدل با خطا روبه‌رو شد. لطفاً صفحه را دوباره بارگذاری کنید.');
+      });
+    return () => { activeRequest = false; };
+  }, []);
 
   function predict() {
-    setPrediction(predictDemoSentiment({ text: textValue, model, maxFeatures, testSize, ngram }));
+    try {
+      setPrediction(predictSentiment({ text: textValue, model, bundle: modelBundle }));
+      setModelError('');
+    } catch (error) {
+      setPrediction(null);
+      setModelError(error.message || 'پیش‌بینی انجام نشد.');
+    }
+  }
+
+  function clearPrediction() {
+    setPrediction(null);
+    setModelError('');
   }
 
   const activeIndex = chapters.findIndex(c=>c.id===active);
@@ -143,7 +169,7 @@ export default function Home() {
 
         <section className="chapter" id="results" data-chapter="results"><div className="chapter-copy"><SectionHeading eyebrow="STAGE 06 · EVALUATION" title={<>یادگیری تمام شد؛<br/><span>حالا وقت سنجش است.</span></>}>مدل خوب فقط مدلی نیست که روی داده آموزشی جواب بدهد. عملکرد را با داده کنارگذاشته‌شده می‌سنجیم و Accuracy، Precision، Recall و F1 را کنار هم می‌گذاریم تا نقاط قوت و ضعف هر مدل روشن شود.</SectionHeading><div className="metric-explain"><div><b>Accuracy</b><small>چه سهمی از کل پیش‌بینی‌ها درست بوده؟</small></div><div><b>Precision</b><small>از مثبت‌های پیش‌بینی‌شده چندتا واقعاً مثبت‌اند؟</small></div><div><b>Recall</b><small>چند درصد مثبت‌های واقعی را پیدا کردیم؟</small></div><div><b>F1</b><small>تعادل Precision و Recall چقدر است؟</small></div></div><p className="subtle-note">ارقام فعلی از خروجی تاریخی آزمایش باسلام آمده‌اند؛ پیش از تصمیم نهایی باید روش ارزیابی و داده آزمون یکسان‌سازی شوند.</p><div className="chapter-foot"><span>خروجی‌های ارزیابی</span><b>Confusion Matrix</b><b>Classification Report</b></div></div><div className="chapter-visual"><div className="visual-label"><span>MODEL SCORECARD</span><b>06 — 07</b></div><ResultsScene/><div className="visual-caption"><span>اعداد، داستان عملکرد مدل را می‌گویند</span><b>EVALUATION</b></div></div></section>
 
-        <section className="chapter playground-chapter" id="playground" data-chapter="playground"><div className="chapter-copy"><SectionHeading eyebrow="STAGE 07 · YOUR TURN" title={<>حالا نوبت شماست.<br/><span>مدل را به چالش بکش.</span></>}>یک نظر بنویس، مدل را انتخاب کن و تنظیمات را تغییر بده. نتیجه را همان لحظه ببین و بررسی کن که انتخاب الگوریتم و ویژگی‌ها چطور مسیر تصمیم را تغییر می‌دهند.</SectionHeading><div className="play-features"><div><Icon name="sliders"/><span>تنظیم ویژگی‌ها و سهم آزمون</span></div><div><Icon name="layers"/><span>مقایسه الگوریتم‌های مختلف</span></div><div><Icon name="spark"/><span>تحلیل متن دلخواه</span></div></div><div className="final-statement">از داده‌های پراکنده،<br/><b>به تصمیمی قابل توضیح.</b></div></div><div className="chapter-visual playground-visual"><div className="visual-label"><span>INTERACTIVE EXPERIMENT</span><b>07 — 07</b></div><PlaygroundScene prediction={prediction} textValue={textValue} setTextValue={setTextValue} model={model} setModel={setModel} maxFeatures={maxFeatures} setMaxFeatures={setMaxFeatures} testSize={testSize} setTestSize={setTestSize} ngram={ngram} setNgram={setNgram} onPredict={predict}/><div className="visual-caption"><span>آزمایشگاه تعاملی تحلیل احساسات</span><b>YOUR PLAYGROUND</b></div></div></section>
+        <section className="chapter playground-chapter" id="playground" data-chapter="playground"><div className="chapter-copy"><SectionHeading eyebrow="STAGE 07 · YOUR TURN" title={<>حالا نوبت شماست.<br/><span>مدل را به چالش بکش.</span></>}>یک نظر بنویس و مدل آموزش‌دیده را انتخاب کن. پیش‌بینی مستقیماً با بردارساز و پارامترهای واقعی مدل انجام می‌شود و تعداد ویژگی‌های استفاده‌شده و امتیاز تصمیم را هم می‌بینی.</SectionHeading><div className="play-features"><div><Icon name="layers"/><span>سه الگوریتم آموزش‌دیده</span></div><div><Icon name="spark"/><span>تحلیل متن فارسی</span></div><div><Icon name="chart"/><span>نمایش امتیاز واقعی تصمیم</span></div></div><div className="final-statement">از داده‌های پراکنده،<br/><b>به تصمیمی قابل توضیح.</b></div></div><div className="chapter-visual playground-visual"><div className="visual-label"><span>TRAINED MODEL INFERENCE</span><b>07 — 07</b></div><PlaygroundScene prediction={prediction} textValue={textValue} setTextValue={setTextValue} model={model} setModel={setModel} onPredict={predict} onClearPrediction={clearPrediction} modelLoading={modelLoading} modelError={modelError}/><div className="visual-caption"><span>آزمایشگاه تعاملی تحلیل احساسات</span><b>YOUR PLAYGROUND</b></div></div></section>
       </div>
     </div>
 
