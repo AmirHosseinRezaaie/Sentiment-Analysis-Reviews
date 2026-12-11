@@ -10,10 +10,22 @@ from src.sentiment_analysis.scraping.common import (
     checkpoint_path,
     create_chrome_driver,
     validate_max_reviews,
+    get_json,
 )
 
 
 class ScrapingCommonTests(unittest.TestCase):
+    @patch("src.sentiment_analysis.scraping.common.time.sleep")
+    def test_get_json_retries_server_errors_then_returns_json(self, _sleep):
+        session = Mock()
+        response = Mock()
+        response.status_code = 200
+        response.headers = {}
+        response.json.return_value = {"ok": True}
+        session.get.side_effect = [Mock(status_code=503, headers={}), response]
+        self.assertEqual(get_json(session, "https://example.test/reviews", retries=1), {"ok": True})
+        self.assertEqual(session.get.call_count, 2)
+
     @patch("selenium.webdriver.Chrome")
     def test_configured_chromedriver_path_is_used(self, chrome):
         from selenium.webdriver.chrome.service import Service

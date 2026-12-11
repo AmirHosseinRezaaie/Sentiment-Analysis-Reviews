@@ -43,6 +43,59 @@ def _stable_id(product_id: str, name: str, date: str, stars: int | None, comment
     return hashlib.sha256(payload.encode("utf-8")).hexdigest()
 
 
+def parse_review_payload(payload: dict[str, Any], *, product_id: str, source_url: str = "") -> list[dict[str, Any]]:
+    """Normalize Digikala's public comments API response."""
+    data = payload.get("data") if isinstance(payload.get("data"), dict) else payload
+    parsed: list[dict[str, Any]] = []
+    for item in data.get("comments") or []:
+        if not isinstance(item, dict):
+            continue
+        user_data = item.get("user") if isinstance(item.get("user"), dict) else {}
+        user = item.get("user_name") or user_data.get("name") or ""
+        date = item.get("created_at") or item.get("createdAt") or item.get("relative_date") or ""
+        comment = item.get("body") or item.get("comment") or item.get("description") or ""
+        stars = _number(item.get("rate", item.get("stars")))
+        if stars is not None and not 1 <= stars <= 5:
+            stars = None
+        purchased = item.get("purchased_item") if isinstance(item.get("purchased_item"), dict) else {}
+        seller = purchased.get("seller") if isinstance(purchased.get("seller"), dict) else {}
+        reactions = item.get("reactions") if isinstance(item.get("reactions"), dict) else {}
+        attachments = []
+        for file_item in item.get("files") or []:
+            if isinstance(file_item, dict):
+                urls = file_item.get("url") or []
+                attachments.extend(urls if isinstance(urls, list) else [urls])
+        advantages = item.get("advantages") or []
+        disadvantages = item.get("disadvantages") or []
+        pros = [
+            (x.get("title") or x.get("text") or str(x)) if isinstance(x, dict) else str(x)
+            for x in advantages if x
+        ]
+        cons = [
+            (x.get("title") or x.get("text") or str(x)) if isinstance(x, dict) else str(x)
+            for x in disadvantages if x
+        ]
+        parsed.append({
+            "id": str(item.get("id") or _stable_id(product_id, user, date, stars, comment)),
+            "source": "digikala",
+            "source_url": source_url,
+            "product_id": product_id,
+            "name": _normalize(user),
+            "date": _normalize(date),
+            "stars": stars,
+            "comment": _normalize(comment),
+            "is_verified_buyer": bool(item.get("is_buyer", item.get("is_verified_buyer", False))),
+            "seller": _normalize(seller.get("title")),
+            "variant": _normalize((purchased.get("color") or {}).get("title")) if isinstance(purchased.get("color"), dict) else "",
+            "likes": _number(reactions.get("likes", item.get("likes"))),
+            "dislikes": _number(reactions.get("dislikes", item.get("dislikes"))),
+            "pros": " | ".join(dict.fromkeys(map(_normalize, pros))),
+            "cons": " | ".join(dict.fromkeys(map(_normalize, cons))),
+            "attachments": " | ".join(dict.fromkeys(map(_normalize, attachments))),
+        })
+    return parsed
+
+
 def parse_review_html(html: str, *, product_id: str = "") -> list[dict[str, Any]]:
     """Parse visible Digikala review cards; unknown ratings remain None."""
     from bs4 import BeautifulSoup
@@ -206,102 +259,40 @@ def scrape_reviews(
 ) -> "pd.DataFrame":
     """Collect every accessible review batch and save checkpoints on failure."""
     import pandas as pd
-    from selenium.webdriver.common.by import By
-    from selenium.webdriver.support.ui import WebDriverWait
-
-    from .common import atomic_write_csv, checkpoint_path, create_chrome_driver, validate_max_reviews
+    from .common import atomic_write_csv, checkpoint_path, create_http_session, get_json, validate_max_reviews
 
     validate_max_reviews(max_reviews)
     product_id = product_id_from_url(url)
     destination = Path(output_path) if output_path else Path("data/digikala/products") / f"dkp-{product_id}.csv"
     partial = checkpoint_path(destination)
-    driver = create_chrome_driver(headless=headless, wait_seconds=wait_seconds)
+    session = create_http_session(origin="https://www.digikala.com", referer=url)
     collected: dict[str, dict[str, Any]] = {}
     try:
-        driver.get(url)
-        WebDriverWait(driver, wait_seconds).until(
-            lambda current: current.find_elements(By.CSS_SELECTOR, "h1[data-testid='pdp-title']")
-        )
-        nav_items = driver.find_elements(By.CSS_SELECTOR, "li[data-cro-id='pdp-scroll-menu']")
-        review_tab = next((item for item in nav_items if "دیدگاه" in item.text), None)
-        if review_tab is None:
-            raise RuntimeError("تب دیدگاه‌های محصول دیجی‌کالا پیدا نشد؛ ساختار صفحه تغییر کرده است.")
-        driver.execute_script("arguments[0].click();", review_tab)
-        WebDriverWait(driver, wait_seconds).until(
-            lambda current: current.find_elements(By.XPATH, "//*[contains(normalize-space(.), 'مرتب سازی')]")
-            and _visible_review_html(current)
-        )
-        expected_reviews = _expected_review_count(driver)
-
-        stable_rounds = 0
+        page = 1
         while True:
-            _expand_review_texts(driver)
-            page_reviews = _visible_reviews(driver, product_id)
+            payload = get_json(session, f"https://api.digikala.com/v1/product/{product_id}/comments/", params={"page": page})
+            data = payload.get("data") if isinstance(payload.get("data"), dict) else {}
+            page_reviews = parse_review_payload(payload, product_id=product_id, source_url=url)
+            if not page_reviews and page == 1:
+                raise RuntimeError("Digikala returned no public comments; existing output was preserved.")
             before = len(collected)
             for review in page_reviews:
-                review["source_url"] = url
                 collected.setdefault(review["id"], review)
                 if max_reviews is not None and len(collected) >= max_reviews:
                     break
             if len(collected) > before:
                 atomic_write_csv(pd.DataFrame(collected.values()), partial)
-                LOGGER.info("Digikala reviews collected: %d", len(collected))
+                LOGGER.info("Digikala reviews collected: %d (page %d)", len(collected), page)
             if max_reviews is not None and len(collected) >= max_reviews:
                 break
-
-            button = _load_more_button(driver)
-            if button is None:
-                if max_reviews is None and expected_reviews is not None and len(collected) < expected_reviews:
-                    raise RuntimeError(
-                        f"دیجی‌کالا فقط {len(collected)} دیدگاه از {expected_reviews} دیدگاه اعلام‌شده را در DOM قرار داد "
-                        "و کنترل بارگذاری بیشتری در دسترس نیست؛ فایل نهایی جایگزین نشد و checkpoint حفظ شد."
-                    )
+            pager = data.get("pager") if isinstance(data.get("pager"), dict) else {}
+            total_pages = _number(pager.get("total_pages"))
+            current_page = _number(pager.get("current_page")) or page
+            if not page_reviews or (total_pages is not None and current_page >= total_pages):
                 break
-            previous_cards = len(_visible_review_html(driver))
-            driver.execute_script("arguments[0].click();", button)
-            try:
-                WebDriverWait(driver, wait_seconds).until(
-                    lambda current: len(_visible_review_html(current)) > previous_cards
-                    or not _more_button_elements(current)
-                    or any(
-                        not item.is_enabled() or item.get_attribute("aria-disabled") == "true"
-                        for item in _more_button_elements(current)
-                    )
-                )
-                if len(_visible_review_html(driver)) <= previous_cards and _more_button_elements(driver):
-                    WebDriverWait(driver, wait_seconds).until(
-                        lambda current: len(_visible_review_html(current)) > previous_cards
-                        or not _more_button_elements(current)
-                    )
-            except Exception as exc:
-                raise RuntimeError(
-                    "دیجی‌کالا بارگذاری دیدگاه‌های بیشتر را کامل نکرد؛ checkpoint حفظ شد و خروجی نهایی جایگزین نشد."
-                ) from exc
-            current_cards = len(_visible_review_html(driver))
-            if current_cards <= previous_cards:
-                if (
-                    max_reviews is None
-                    and expected_reviews is not None
-                    and len(collected) < expected_reviews
-                    and not _more_button_elements(driver)
-                ):
-                    try:
-                        WebDriverWait(driver, wait_seconds).until(
-                            lambda current: len(_visible_review_html(current)) > previous_cards
-                            or bool(_more_button_elements(current))
-                        )
-                    except Exception as exc:
-                        raise RuntimeError(
-                            f"بارگذاری متوقف شد؛ {len(collected)} دیدگاه از {expected_reviews} مورد جمع‌آوری شد. "
-                            "checkpoint حفظ شد و فایل نهایی تغییر نکرد."
-                        ) from exc
-                stable_rounds += 1
-                if _load_more_button(driver) is None:
-                    break
-                if stable_rounds >= 2:
-                    raise RuntimeError("فهرست دیدگاه‌های دیجی‌کالا پیشرفت نکرد؛ استخراج ناقص متوقف شد.")
-            else:
-                stable_rounds = 0
+            if current_page < page:
+                raise RuntimeError("Digikala pagination returned an invalid page number; partial checkpoint preserved.")
+            page = current_page + 1
 
         frame = pd.DataFrame(list(collected.values()))
         if max_reviews is not None:
@@ -317,7 +308,7 @@ def scrape_reviews(
             atomic_write_csv(pd.DataFrame(collected.values()), partial)
         raise
     finally:
-        driver.quit()
+        session.close()
 
 
 def main() -> int:

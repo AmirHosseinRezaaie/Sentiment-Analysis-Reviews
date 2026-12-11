@@ -7,10 +7,14 @@ from src.sentiment_analysis.scraping.trustpilot import (
     _stable_id,
     _validate_rating_coverage,
     parse_review_html,
+    _expected_review_count,
 )
 
 
 class TrustpilotParsingHelpersTests(unittest.TestCase):
+    def test_extracts_expected_total_from_pagination_summary(self):
+        self.assertEqual(_expected_review_count("<p>Read 181-200 Reviews out of 1,234</p>"), 1234)
+
     def test_rating_is_parsed_from_accessible_alt_text(self):
         self.assertEqual(_rating_from_alt("Rated 5 out of 5 stars"), 5)
         self.assertEqual(_rating_from_alt("Rated 3 stars"), 3)

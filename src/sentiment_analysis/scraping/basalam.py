@@ -1,4 +1,4 @@
-"""Basalam product-review scraper with incremental virtual-list collection."""
+"""Basalam product-review scraper using its public, read-only review feed."""
 
 from __future__ import annotations
 
@@ -7,236 +7,186 @@ import logging
 import re
 from pathlib import Path
 from typing import Any
+from urllib.parse import unquote
 
 LOGGER = logging.getLogger(__name__)
+_DIGITS = str.maketrans("۰۱۲۳۴۵۶۷۸۹٠١٢٣٤٥٦٧٨٩", "01234567890123456789")
+_REVIEWS_URL = "https://services.basalam.com/web/v1/review/product/{product_id}/reviews"
 
 
-def _normalize(value: str) -> str:
-    return re.sub(r"\s+", " ", value or "").strip()
+def _normalize(value: Any) -> str:
+    return re.sub(r"\s+", " ", str(value or "")).strip()
 
 
-def _review_id(name: str, date: str, stars: int | None, text: str) -> str:
-    raw = "|".join((_normalize(name), _normalize(date), str(stars), _normalize(text)))
-    return hashlib.sha256(raw.encode("utf-8")).hexdigest()
+def _number(value: Any) -> int | None:
+    if value is None:
+        return None
+    match = re.search(r"\d+", str(value).translate(_DIGITS))
+    return int(match.group()) if match else None
 
 
-def _first_text(card: Any, selectors: tuple[str, ...]) -> str:
-    for selector in selectors:
-        elements = card.find_elements("css selector", selector)
-        for element in elements:
-            value = _normalize(element.text)
-            if value:
-                return value
-    return ""
+def product_id_from_url(url: str) -> str:
+    match = re.search(r"(?:/product/|/p/)(\d+)(?:/|$|\?)", unquote(url), re.I)
+    if not match:
+        raise ValueError("لینک باسلام باید شناسه محصول را در مسیر /product/123 یا /p/123 داشته باشد.")
+    return match.group(1)
 
 
-def parse_review_cards(section: Any, driver: Any | None = None) -> list[dict[str, Any]]:
-    """Parse the currently rendered cards from Basalam's virtual review list."""
-    if driver is not None:
-        raw_reviews = driver.execute_script(
-            """
-            const root = arguments[0];
-            const selectors = [
-              'div[data-testid*="review"]', '[data-testid*="review"]',
-              'div.eN63l8._9ltxo8', '[class*="reviewCard"]'
-            ];
-            let cards = [];
-            for (const selector of selectors) {
-              cards = Array.from(root.querySelectorAll(selector));
-              if (cards.length) break;
-            }
-            const read = (node, selectors) => {
-              for (const selector of selectors) {
-                const element = node.querySelector(selector);
-                const value = element?.innerText?.trim();
-                if (value) return value;
-              }
-              return '';
-            };
-            return cards.map(card => ({
-              name: read(card, ['[class*="userName"]', '.Rqze5j', '[data-testid*="user"]']),
-              date: read(card, ['time', '.eN4XZm', '[class*="date"]']),
-              comment: read(card, ['[data-testid*="comment"]', '.nkJy9o', '[class*="comment"]', '[class*="reviewText"]']),
-              stars: card.querySelectorAll('.bs-rating__star--active').length || null
-            }));
-            """,
-            section,
-        )
-        parsed = []
-        for review in raw_reviews or []:
-            name = _normalize(review.get("name", ""))
-            date = _normalize(review.get("date", ""))
-            comment = _normalize(review.get("comment", ""))
-            stars = review.get("stars")
-            if not (name or date or comment or stars is not None):
-                continue
-            parsed.append(
-                {
-                    "id": _review_id(name, date, stars, comment),
-                    "نام کاربر": name,
-                    "تاریخ": date,
-                    "امتیاز": stars,
-                    "متن نظر": comment,
-                }
-            )
-        return parsed
+def _review_id(
+    product_id: str, review: dict[str, Any] | str, date: str = "", stars: int | None = None, text: str = ""
+) -> str:
+    if isinstance(review, dict):
+        user = review.get("user") if isinstance(review.get("user"), dict) else {}
+        values = (product_id, review.get("id"), user.get("id"), review.get("createdAt"), review.get("star"), review.get("description"))
+    else:  # Backward-compatible helper signature used by older integrations.
+        values = (product_id, review, date, stars, text)
+    payload = "|".join(_normalize(value) for value in values)
+    return hashlib.sha256(payload.encode("utf-8")).hexdigest()
 
-    from selenium.webdriver.common.by import By
 
-    cards = []
-    for selector in (
-        'div[data-testid*="review"]',
-        '[data-testid*="review"]',
-        "div.eN63l8._9ltxo8",
-        "[class*='reviewCard']",
-    ):
-        cards = section.find_elements(By.CSS_SELECTOR, selector)
-        if cards:
-            break
-
+def parse_review_payload(payload: dict[str, Any], *, product_id: str, source_url: str = "") -> list[dict[str, Any]]:
+    """Normalize Basalam's public review response; replies are not independent reviews."""
     parsed: list[dict[str, Any]] = []
-    for card in cards:
-        name = _first_text(card, ("[class*='userName']", ".Rqze5j", "[data-testid*='user']"))
-        date = _first_text(card, ("time", ".eN4XZm", "[class*='date']"))
-        comment = _first_text(
-            card,
-            ("[data-testid*='comment']", ".nkJy9o", "[class*='comment']", "[class*='reviewText']"),
-        )
-        active = card.find_elements(By.CSS_SELECTOR, ".bs-rating__star--active")
-        stars = len(active) if active else None
-        if not (name or date or comment or stars is not None):
+    for item in payload.get("reviews") or []:
+        if not isinstance(item, dict):
             continue
+        user = item.get("user") if isinstance(item.get("user"), dict) else {}
+        star = _number(item.get("star"))
+        if star is not None and not 1 <= star <= 5:
+            star = None
+        attachments = item.get("attachments") if isinstance(item.get("attachments"), dict) else {}
+        photos = attachments.get("photos") or []
+        photo_urls = [photo.get("LARGE") or photo.get("MEDIUM") or photo.get("PRIMARY") for photo in photos if isinstance(photo, dict)]
         parsed.append(
             {
-                "id": _review_id(name, date, stars, comment),
-                "نام کاربر": name,
-                "تاریخ": date,
-                "امتیاز": stars,
-                "متن نظر": comment,
+                "id": _review_id(product_id, item),
+                "source": "basalam",
+                "source_url": source_url,
+                "product_id": product_id,
+                "name": _normalize(user.get("name")),
+                "date": _normalize(item.get("createdAt")),
+                "stars": star,
+                "comment": _normalize(item.get("description")),
+                "likes": _number(item.get("likeCount")) or 0,
+                "dislikes": _number(item.get("dislikeCount")) or 0,
+                "seller_reply": " | ".join(
+                    _normalize(answer.get("description"))
+                    for answer in item.get("answers") or []
+                    if isinstance(answer, dict) and _normalize(answer.get("description"))
+                ),
+                "attachments": " | ".join(dict.fromkeys(url for url in photo_urls if url)),
             }
         )
     return parsed
 
 
-def _open_review_section(driver: Any, url: str, wait_seconds: int) -> tuple[Any, Any]:
-    from selenium.webdriver.common.by import By
-    from selenium.webdriver.support.ui import WebDriverWait
+def parse_review_cards(section: Any, driver: Any | None = None) -> list[dict[str, Any]]:
+    """Compatibility parser for saved DOM snapshots and legacy integrations."""
+    if driver is not None:
+        raw_reviews = driver.execute_script(
+            """
+            const root = arguments[0];
+            const cards = root.querySelectorAll('[data-testid*="review"], [class*="reviewCard"]');
+            const read = (card, selectors) => {
+              for (const selector of selectors) {
+                const node = card.querySelector(selector);
+                if (node?.innerText?.trim()) return node.innerText.trim();
+              }
+              return '';
+            };
+            return Array.from(cards, card => ({
+              name: read(card, ['[class*="userName"]', '[data-testid*="user"]']),
+              date: read(card, ['time', '[class*="date"]']),
+              comment: read(card, ['[data-testid*="comment"]', '[class*="comment"]']),
+              stars: card.querySelectorAll('.bs-rating__star--active').length || null
+            }));
+            """,
+            section,
+        ) or []
+        output = []
+        for item in raw_reviews:
+            name, date, comment = (_normalize(item.get(key)) for key in ("name", "date", "comment"))
+            stars = _number(item.get("stars"))
+            output.append({"id": _review_id("", name, date, stars, comment), "نام کاربر": name,
+                           "تاریخ": date, "امتیاز": stars, "متن نظر": comment})
+        return output
 
-    driver.get(url)
-    button = WebDriverWait(driver, wait_seconds).until(
-        lambda current: next(
-            iter(
-                current.find_elements(
-                    By.XPATH,
-                    "//button[contains(., 'تجربه خریدها') or contains(., 'نظرات')]",
-                )
-            ),
-            False,
-        )
-    )
-    if button is False:
-        raise RuntimeError("بخش نظرات محصول باسلام پیدا نشد؛ لینک محصول را بررسی کنید.")
-    driver.execute_script("arguments[0].click();", button)
-    section = WebDriverWait(driver, wait_seconds).until(
-        lambda current: current.find_element(By.CSS_SELECTOR, "div.bs-modal__content")
-    )
-    scroller = WebDriverWait(driver, wait_seconds).until(
-        lambda current: section.find_element(
-            By.CSS_SELECTOR,
-            '[data-testid="virtuoso-scroller"], [class*="virtuoso-scroller"]',
-        )
-    )
-    return section, scroller
+    output = []
+    for selector in ('div[data-testid*="review"]', '[data-testid*="review"]', '[class*="reviewCard"]'):
+        cards = section.find_elements("css selector", selector)
+        if cards:
+            break
+    else:
+        cards = []
+    for card in cards:
+        def first_text(selectors: tuple[str, ...]) -> str:
+            for candidate in selectors:
+                nodes = card.find_elements("css selector", candidate)
+                for node in nodes:
+                    value = _normalize(node.text)
+                    if value:
+                        return value
+            return ""
+        name = first_text(("[class*='userName']", ".Rqze5j", "[data-testid*='user']"))
+        date = first_text(("time", ".eN4XZm", "[class*='date']"))
+        comment = first_text(("[data-testid*='comment']", ".nkJy9o", "[class*='comment']"))
+        stars = len(card.find_elements("css selector", ".bs-rating__star--active")) or None
+        output.append({"id": _review_id("", name, date, stars, comment), "نام کاربر": name,
+                       "تاریخ": date, "امتیاز": stars, "متن نظر": comment})
+    return output
 
 
 def scrape_reviews(
     url: str,
     *,
     output_path: str | Path | None = None,
-    headless: bool = False,
-    stable_rounds: int = 4,
-    wait_seconds: int = 12,
+    headless: bool = True,
+    wait_seconds: int = 20,
     max_reviews: int | None = None,
+    page_size: int = 20,
 ) -> "pd.DataFrame":
-    """Collect accessible reviews, checkpoint progress, and stop on a stable end."""
+    """Fetch every public review page with bounded requests and atomic checkpoints."""
     import pandas as pd
-    from selenium.webdriver.support.ui import WebDriverWait
 
-    from .common import atomic_write_csv, checkpoint_path, create_chrome_driver, validate_max_reviews
+    from .common import atomic_write_csv, checkpoint_path, create_http_session, get_json, validate_max_reviews
 
     validate_max_reviews(max_reviews)
-    if stable_rounds < 2:
-        raise ValueError("stable_rounds must be at least 2")
-
-    destination = Path(output_path) if output_path else Path("data/basalam") / "reviews.csv"
+    if not 1 <= page_size <= 20:
+        raise ValueError("page_size must be between 1 and 20")
+    product_id = product_id_from_url(url)
+    destination = Path(output_path) if output_path else Path("data/basalam/products") / f"{product_id}.csv"
     partial = checkpoint_path(destination)
-    driver = create_chrome_driver(headless=headless, wait_seconds=wait_seconds)
+    session = create_http_session(origin="https://basalam.com", referer=url)
     collected: dict[str, dict[str, Any]] = {}
-
+    offset = 0
     try:
-        section, scroller = _open_review_section(driver, url, wait_seconds)
-        unchanged_rounds = 0
-        last_signature: tuple[int, int, int] | None = None
-
-        while unchanged_rounds < stable_rounds:
-            before_count = len(collected)
-            for review in parse_review_cards(section, driver):
+        while True:
+            payload = get_json(session, _REVIEWS_URL.format(product_id=product_id), params={"limit": page_size, "offset": offset})
+            page_reviews = parse_review_payload(payload, product_id=product_id, source_url=url)
+            if not page_reviews and offset == 0:
+                raise RuntimeError("Basalam returned no public reviews for this product; existing output was preserved.")
+            previous = len(collected)
+            for review in page_reviews:
                 collected.setdefault(review["id"], review)
                 if max_reviews is not None and len(collected) >= max_reviews:
                     break
-
-            if len(collected) != before_count:
-                frame = pd.DataFrame(collected.values())
-                atomic_write_csv(frame, partial)
-                LOGGER.info("Basalam reviews collected: %d", len(collected))
-
+            if len(collected) > previous:
+                atomic_write_csv(pd.DataFrame(collected.values()), partial)
+                LOGGER.info("Basalam reviews collected: %d (offset %d)", len(collected), offset)
             if max_reviews is not None and len(collected) >= max_reviews:
                 break
-
-            position = driver.execute_script(
-                "return [arguments[0].scrollTop, arguments[0].scrollHeight, arguments[0].clientHeight];",
-                scroller,
-            )
-            visible_ids = {review["id"] for review in parse_review_cards(section, driver)}
-            signature = (int(position[0]), int(position[1]), len(collected))
-            driver.execute_script(
-                "arguments[0].scrollTop = Math.min(arguments[0].scrollTop + Math.max(400, arguments[0].clientHeight * 0.85), arguments[0].scrollHeight);",
-                scroller,
-            )
-
-            try:
-                WebDriverWait(driver, 3).until(
-                    lambda current: {review["id"] for review in parse_review_cards(section, current)}
-                    != visible_ids
-                    or current.execute_script(
-                        "return arguments[0].scrollTop >= arguments[0].scrollHeight - arguments[0].clientHeight - 1;",
-                        scroller,
-                    )
-                )
-            except Exception:
-                pass
-
-            after = driver.execute_script(
-                "return [arguments[0].scrollTop, arguments[0].scrollHeight, arguments[0].clientHeight];",
-                scroller,
-            )
-            for review in parse_review_cards(section, driver):
-                collected.setdefault(review["id"], review)
-                if max_reviews is not None and len(collected) >= max_reviews:
-                    break
-
-            after_signature = (int(after[0]), int(after[1]), len(collected))
-            if after_signature == signature or after_signature == last_signature:
-                unchanged_rounds += 1
-            else:
-                unchanged_rounds = 0
-            last_signature = after_signature
+            if not payload.get("has_next") or not page_reviews:
+                break
+            next_offset = offset + len(payload.get("reviews") or [])
+            if next_offset <= offset:
+                raise RuntimeError("Basalam pagination did not advance; partial checkpoint preserved.")
+            offset = next_offset
 
         frame = pd.DataFrame(list(collected.values()))
         if max_reviews is not None:
             frame = frame.head(max_reviews)
         if frame.empty:
-            raise RuntimeError("باسلام هیچ نظری در دسترس قرار نداد؛ فایل قبلی حفظ شد.")
+            raise RuntimeError("Basalam returned no usable reviews; existing output was preserved.")
         atomic_write_csv(frame, destination)
         partial.unlink(missing_ok=True)
         return frame
@@ -245,7 +195,7 @@ def scrape_reviews(
             atomic_write_csv(pd.DataFrame(collected.values()), partial)
         raise
     finally:
-        driver.quit()
+        session.close()
 
 
 def main() -> int:

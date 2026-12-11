@@ -50,12 +50,15 @@ def parse_review_html(html: str) -> list[dict[str, Any]]:
 
     soup = BeautifulSoup(html, "html.parser")
     cards = soup.select(
-        "[data-service-review-card-paper], [data-testid='service-review-card-v2']"
+        "[data-service-review-card-paper], [data-testid='service-review-card-v2'], "
+        "article[data-review-id], [data-review-id][data-service-review-card-paper]"
     )
     reviews: list[dict[str, Any]] = []
     for card in cards:
         name = _text(card, (
             "[data-consumer-name-typography]",
+            "[data-testid='consumer-name']",
+            "[data-consumer-name]",
             "span[class*='typography_heading-xxs']",
             "a[href*='/users/'] span",
             ".styles_consumerInfoWrapper__6HN5O",
@@ -85,15 +88,20 @@ def parse_review_html(html: str) -> list[dict[str, Any]]:
         comment = _text(card, (
             "p[data-service-review-text-typography]",
             "[data-service-review-text-typography]",
+            "[data-testid='review-content']",
+            "[data-review-content]",
             ".styles_reviewContent__tuXiN",
         ))
         if not (name or date or comment or stars is not None):
             continue
+        review_id = card.get("data-review-id") or card.get("id") or _stable_id(name, date, stars, comment)
+        title = _text(card, ("[data-service-review-title-typography]", "[data-testid='review-title']"))
         reviews.append({
-            "id": _stable_id(name, date, stars, comment),
+            "id": str(review_id),
             "name": name,
             "date": date,
             "stars": stars,
+            "title": title,
             "comment": comment,
         })
     return reviews
@@ -113,6 +121,18 @@ def _next_page_url(driver: Any) -> str | None:
         return None
     href = link.get_attribute("href")
     return href or "__CLICK_NEXT__"
+
+
+def _expected_review_count(page_source: str) -> int | None:
+    """Read Trustpilot's visible review total when the page exposes it."""
+    from bs4 import BeautifulSoup
+
+    text = BeautifulSoup(page_source, "html.parser").get_text(" ", strip=True)
+    normalized = "".join(str(int(char)) if char.isdigit() else char for char in text)
+    match = re.search(r"(?:Reviews?\s+out\s+of|از\s+مجموع)\s*([\d,]+)", normalized, re.I)
+    if not match:
+        return None
+    return int(match.group(1).replace(",", ""))
 
 
 def _raise_if_access_blocked(page_source: str) -> None:
@@ -172,6 +192,7 @@ def scrape_reviews(
     partial = checkpoint_path(destination)
     collected: dict[str, dict[str, Any]] = {}
     visited_pages: set[str] = set()
+    expected_reviews: int | None = None
 
     try:
         driver.get(url)
@@ -185,10 +206,11 @@ def scrape_reviews(
             WebDriverWait(driver, wait_seconds).until(
                 lambda d: d.find_elements(
                     "css selector",
-                    "[data-service-review-card-paper], [data-testid='service-review-card-v2']",
+                    "[data-service-review-card-paper], [data-testid='service-review-card-v2'], article[data-review-id]",
                 )
             )
             _raise_if_access_blocked(driver.page_source)
+            expected_reviews = expected_reviews or _expected_review_count(driver.page_source)
             page_reviews = parse_review_html(driver.page_source)
             previous_count = len(collected)
             for review in page_reviews:
@@ -206,6 +228,11 @@ def scrape_reviews(
 
             next_url = _next_page_url(driver)
             if next_url is None:
+                if expected_reviews is not None and len(collected) < expected_reviews:
+                    raise RuntimeError(
+                        f"Trustpilot exposed {len(collected)} reviews but reports {expected_reviews}; "
+                        "pagination ended early. Partial checkpoint preserved and final output was not replaced."
+                    )
                 break
             if next_url == "__CLICK_NEXT__":
                 next_button = driver.find_element(

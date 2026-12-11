@@ -19,6 +19,53 @@ def _stable_id(name: str, date: str, stars: int | None, comment: str) -> str:
     return hashlib.sha256(payload.encode("utf-8")).hexdigest()
 
 
+def book_id_from_url(url: str) -> str:
+    import re
+    from urllib.parse import unquote
+
+    match = re.search(r"/(?:book|audiobook)/(\d+)(?:/|$|\?)", unquote(url), re.I)
+    if not match:
+        raise ValueError("لینک طاقچه باید شناسه کتاب را در مسیر /book/123 یا /audiobook/123 داشته باشد.")
+    return match.group(1)
+
+
+def parse_review_payload(payload: dict[str, Any], *, source_url: str = "") -> list[dict[str, Any]]:
+    """Normalize Taaghche's public comments response."""
+    parsed: list[dict[str, Any]] = []
+    for item in payload.get("commentsList") or []:
+        if not isinstance(item, dict):
+            continue
+        raw_rating = item.get("rate")
+        try:
+            rating = int(float(raw_rating)) if raw_rating is not None else None
+        except (TypeError, ValueError):
+            rating = None
+        if rating is not None and not 1 <= rating <= 5:
+            rating = None
+        comment_id = item.get("id")
+        name = _normalize(item.get("nickname"))
+        date = _normalize(item.get("creationDate"))
+        body = _normalize(item.get("comment"))
+        identity = str(comment_id) if comment_id is not None else _stable_id(name, date, rating, body)
+        replies = item.get("latestReplies") or []
+        parsed.append({
+            "id": identity,
+            "source": "taaghche",
+            "source_url": source_url,
+            "book_id": str(item.get("bookId") or ""),
+            "name": name,
+            "date": date,
+            "stars": rating,
+            "comment": body,
+            "likes": item.get("likeCount") or 0,
+            "dislikes": item.get("dislikeCount") or 0,
+            "recommendation": item.get("recommendation"),
+            "replies_count": item.get("repliesCount") or 0,
+            "replies": " | ".join(_normalize(reply.get("comment") or reply.get("text")) for reply in replies if isinstance(reply, dict)),
+        })
+    return parsed
+
+
 def parse_review_html(html: str) -> list[dict[str, Any]]:
     """Parse top-level book reviews and ignore nested replies."""
     from bs4 import BeautifulSoup
@@ -154,102 +201,56 @@ def scrape_reviews(
     wait_seconds: int = 12,
     max_reviews: int | None = None,
     max_stalled_pages: int = 2,
+    page_size: int = 40,
 ) -> "pd.DataFrame":
     """Collect all accessible review batches and preserve progress on failures."""
     import pandas as pd
-    from selenium.webdriver.support.ui import WebDriverWait
-
-    from .common import atomic_write_csv, checkpoint_path, create_chrome_driver, validate_max_reviews
+    from .common import atomic_write_csv, checkpoint_path, create_http_session, get_json, validate_max_reviews
 
     validate_max_reviews(max_reviews)
     if max_stalled_pages < 1:
         raise ValueError("max_stalled_pages must be at least 1")
+    if not 1 <= page_size <= 40:
+        raise ValueError("page_size must be between 1 and 40")
 
-    destination = Path(output_path) if output_path else Path("data/Taaghche") / "reviews.csv"
+    book_id = book_id_from_url(url)
+    destination = Path(output_path) if output_path else Path("data/taaghche/books") / f"{book_id}.csv"
     partial = checkpoint_path(destination)
-    driver = create_chrome_driver(headless=headless, wait_seconds=wait_seconds)
+    session = create_http_session(origin="https://taaghche.com", referer=url)
     collected: dict[str, dict[str, Any]] = {}
 
     try:
-        comments_url = _get_comments_url(driver, url, wait_seconds)
-        if driver.current_url != comments_url:
-            driver.get(comments_url)
-        WebDriverWait(driver, wait_seconds).until(
-            lambda current: current.find_elements("css selector", "[class*='bookComments_comment']")
-        )
-
-        stalled_pages = 0
+        offset = 0
+        total: int | None = None
         while True:
-            page_reviews = _visible_reviews(driver)
-            previous_count = len(collected)
+            payload = get_json(
+                session,
+                f"https://get.taaghche.com/v2/book/{book_id}/comments",
+                params={"trackingData": 110160240, "start": offset, "size": page_size},
+            )
+            page_reviews = parse_review_payload(payload, source_url=url)
+            if not page_reviews:
+                if offset == 0:
+                    raise RuntimeError("Taaghche returned no public reviews; existing output was preserved.")
+                break
+            total = payload.get("total") if isinstance(payload.get("total"), int) else total
+            previous = len(collected)
             for review in page_reviews:
                 collected.setdefault(review["id"], review)
                 if max_reviews is not None and len(collected) >= max_reviews:
                     break
-
-            if len(collected) > previous_count:
+            if len(collected) > previous:
                 atomic_write_csv(pd.DataFrame(collected.values()), partial)
-                LOGGER.info("Taaghche reviews collected: %d", len(collected))
+                LOGGER.info("Taaghche reviews collected: %d (offset %d / total %s)", len(collected), offset, total)
             if max_reviews is not None and len(collected) >= max_reviews:
                 break
-
-            button = _load_more_button(driver)
-            if button is None:
+            if total is not None and offset + len(page_reviews) >= total:
                 break
-
-            before_count = len(_visible_review_html(driver))
-            driver.execute_script("arguments[0].click();", button)
-            try:
-                WebDriverWait(driver, wait_seconds).until(
-                    lambda current: len(_visible_review_html(current)) > before_count
-                    or not current.find_elements(
-                        "css selector", "button[class*='bookComments_moreButton']"
-                    )
-                    or _more_button_is_disabled(current)
-                )
-            except Exception as exc:
-                if _load_more_button(driver) is None:
-                    break
-                raise RuntimeError(
-                    "طاقچه پاسخ بارگذاری نظرات بیشتر را نداد؛ استخراج ناقص متوقف شد و checkpoint حفظ شد."
-                ) from exc
-
-            after_count = len(_visible_review_html(driver))
-            if after_count <= before_count:
-                if _more_button_is_disabled(driver):
-                    try:
-                        WebDriverWait(driver, wait_seconds).until(
-                            lambda current: len(_visible_review_html(current)) > before_count
-                            or not current.find_elements(
-                                "css selector", "button[class*='bookComments_moreButton']"
-                            )
-                            or not _more_button_is_disabled(current)
-                        )
-                    except Exception:
-                        if _more_button_is_disabled(driver):
-                            break
-                    after_count = len(_visible_review_html(driver))
-                if after_count > before_count:
-                    stalled_pages = 0
-                    continue
-                stalled_pages += 1
-                if _load_more_button(driver) is None:
-                    break
-                if stalled_pages >= max_stalled_pages:
-                    raise RuntimeError("صفحه‌بندی طاقچه پیشرفت نکرد؛ برای جلوگیری از خروجی ناقص متوقف شد.")
-            else:
-                stalled_pages = 0
-                if _more_button_is_disabled(driver):
-                    try:
-                        WebDriverWait(driver, wait_seconds).until(
-                            lambda current: _load_more_button(current) is not None
-                            or not current.find_elements(
-                                "css selector", "button[class*='bookComments_moreButton']"
-                            )
-                        )
-                    except Exception:
-                        if _more_button_is_disabled(driver):
-                            break
+            if len(page_reviews) < page_size:
+                break
+            offset += len(page_reviews)
+            if offset <= 0:
+                raise RuntimeError("Taaghche pagination did not advance; partial checkpoint preserved.")
 
         frame = pd.DataFrame(list(collected.values()))
         if max_reviews is not None:
@@ -264,7 +265,7 @@ def scrape_reviews(
             atomic_write_csv(pd.DataFrame(collected.values()), partial)
         raise
     finally:
-        driver.quit()
+        session.close()
 
 
 def main() -> int:
