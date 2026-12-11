@@ -18,6 +18,7 @@ class DetectWebsiteTests(unittest.TestCase):
             "https://taaghche.com/book/123/title": "taaghche",
             "https://www.trustpilot.com/review/example.com": "trustpilot",
             "https://uk.trustpilot.com/review/example.com": "trustpilot",
+            "https://www.digikala.com/product/dkp-21660239/galaxy-a57": "digikala",
         }
         for url, expected in cases.items():
             with self.subTest(url=url):
@@ -44,6 +45,14 @@ class DetectWebsiteTests(unittest.TestCase):
             normalize_product_url("https://taaghche.com/book/123?ref=share#comments"),
             "https://taaghche.com/book/123?ref=share",
         )
+        self.assertEqual(
+            normalize_product_url("https://www.digikala.com/product/dkp-21660239/galaxy-a57#reviews"),
+            "https://www.digikala.com/product/dkp-21660239/galaxy-a57",
+        )
+
+    def test_digikala_requires_a_product_identifier(self):
+        with self.assertRaisesRegex(ValueError, "شناسه dkp"):
+            normalize_product_url("https://www.digikala.com/category/mobile/")
 
     def test_trustpilot_requires_a_company_review_page(self):
         with self.assertRaisesRegex(ValueError, "الگوی /review/"):
@@ -108,6 +117,7 @@ class DetectWebsiteTests(unittest.TestCase):
         for url, expected_module in (
             ("https://basalam.com/product/1", ".basalam"),
             ("https://taaghche.com/book/1", ".taaghche"),
+            ("https://www.digikala.com/product/dkp-123/", ".digikala"),
         ):
             scraper = Mock(return_value=["review"])
             fake_module = SimpleNamespace(scrape_reviews=scraper)
@@ -118,7 +128,7 @@ class DetectWebsiteTests(unittest.TestCase):
                 extract_reviews(url, output_path="reviews.csv", headless=True, max_reviews=50)
             loader.assert_called_once_with(expected_module, package="src.sentiment_analysis.scraping")
             scraper.assert_called_once_with(
-                url,
+                url.rstrip("/"),
                 output_path="reviews.csv",
                 headless=True,
                 max_reviews=50,

@@ -27,6 +27,7 @@ TARGETS = (
     ScraperTarget("basalam", ("basalam.com",), ".basalam"),
     ScraperTarget("taaghche", ("taaghche.com",), ".taaghche"),
     ScraperTarget("trustpilot", ("trustpilot.com",), ".trustpilot"),
+    ScraperTarget("digikala", ("digikala.com",), ".digikala"),
 )
 
 
@@ -66,6 +67,8 @@ def normalize_product_url(url: str) -> str:
 
     if website == "trustpilot" and (len(path_parts) < 2 or path_parts[0].casefold() != "review"):
         raise ValueError("Trustpilot در این پروژه صفحه نظرات شرکت با الگوی /review/ را می‌پذیرد، نه لینک محصول فروشگاهی.")
+    if website == "digikala" and not re.search(r"(?:^|/)dkp-\d+(?:/|$)", unquote(parsed.path), re.I):
+        raise ValueError("لینک دیجی‌کالا باید صفحه محصول با شناسه dkp- داشته باشد.")
     if not path_parts:
         raise ValueError("لینک صفحه اصلی سایت است؛ لینک مستقیم محصول یا صفحه نظرات را وارد کنید.")
 
@@ -120,7 +123,7 @@ def extract_reviews(
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         prog="review-scraper",
-        description="Extract reviews from a Basalam, Taaghche, or Trustpilot page.",
+        description="Extract reviews from a Basalam, Taaghche, Trustpilot, or Digikala page.",
     )
     parser.add_argument("url", nargs="?", help="URL of the product, book, or Trustpilot review page")
     parser.add_argument("--output", help="Optional CSV output path")

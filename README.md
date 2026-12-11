@@ -42,7 +42,7 @@
 
 ```mermaid
 flowchart TD
-    A[Basalam / Taaghche / Trustpilot] --> B[Web Scraping]
+    A[Basalam / Taaghche / Trustpilot / Digikala] --> B[Web Scraping]
     B --> C[Raw Reviews + Stars]
     C --> D[Cleaning & Labeling]
     D --> E[Persian NLP / Hazm]
@@ -151,12 +151,13 @@ python -m app.main notebook trustpilot
 python -m app.main scrape-url "https://basalam.com/..." --headless
 python -m app.main scrape-url "https://taaghche.com/book/..." --headless
 python -m app.main scrape-url "https://www.trustpilot.com/review/example.com" --headless
+python -m app.main scrape-url "https://www.digikala.com/product/dkp-21660239/" --headless
 
 # یا فرمان را بدون URL اجرا کن تا لینک را تعاملی بپرسد
 python -m app.main scrape-url
 ```
 
-منیجر به‌صورت خودکار دامنه را تشخیص می‌دهد و scraper مناسب را اجرا می‌کند. لینک‌های باسلام و طاقچه باید به صفحه محصول/کتاب برسند؛ برای Trustpilot باید لینک صفحه نظرات شرکت با الگوی `/review/<company-domain>` وارد شود (Trustpilot صفحه نظر محصول فروشگاهی نیست). اگر `--output` مشخص نشود، فایل هر لینک در مسیر مجزای `data/<site>/products/` یا `data/trustpilot/companies/` ذخیره می‌شود تا استخراج محصول جدید، خروجی محصول قبلی را بازنویسی نکند. مسیر دقیق فایل بعد از اتمام چاپ می‌شود.
+منیجر به‌صورت خودکار دامنه را تشخیص می‌دهد و scraper مناسب را اجرا می‌کند. لینک‌های باسلام و طاقچه باید به صفحه محصول/کتاب برسند؛ برای Trustpilot باید لینک صفحه نظرات شرکت با الگوی `/review/<company-domain>` وارد شود (Trustpilot صفحه نظر محصول فروشگاهی نیست) و دیجی‌کالا باید شامل شناسه محصول `dkp-<id>` باشد. اگر `--output` مشخص نشود، فایل هر لینک در مسیر مجزای `data/<site>/products/` یا `data/trustpilot/companies/` ذخیره می‌شود تا استخراج محصول جدید، خروجی محصول قبلی را بازنویسی نکند. مسیر دقیق فایل بعد از اتمام چاپ می‌شود.
 
 برای کنترل تعداد رکوردها یا مسیر خروجی می‌توانید از گزینه‌های مشترک استفاده کنید:
 
@@ -164,9 +165,10 @@ python -m app.main scrape-url
 python -m app.main scrape-url "https://basalam.com/..." --headless --max-reviews 2000 --output data/basalam/reviews.csv
 python -m app.main scrape-url "https://taaghche.com/book/..." --headless --max-reviews 2000
 python -m app.main scrape-url "https://www.trustpilot.com/review/example.com" --headless --max-reviews 1200
+python -m app.main scrape-url "https://www.digikala.com/product/dkp-21660239/" --headless --max-reviews 370
 ```
 
-اسکرپرهای سه سایت از تنظیمات مشترک Chrome، بارگذاری سریع‌تر صفحه (`eager`)، غیرفعال‌کردن تصاویر غیرضروری، شناسه‌گذاری پایدار و ذخیره اتمیک استفاده می‌کنند. استخراج باسلام با فهرست مجازی و اسکرول مرحله‌ای کار می‌کند؛ طاقچه از دکمه صفحه‌بندی «نظرات بیشتر» استفاده می‌کند؛ Trustpilot نیز صفحه‌بندی لینک‌محور خود را حفظ می‌کند. برای اجرای نامحدود، `--max-reviews` را حذف کنید.
+اسکرپرهای سایت‌ها از تنظیمات مشترک Chrome، بارگذاری سریع‌تر صفحه (`eager`)، غیرفعال‌کردن تصاویر غیرضروری، شناسه‌گذاری پایدار و ذخیره اتمیک استفاده می‌کنند. استخراج باسلام با فهرست مجازی و اسکرول مرحله‌ای کار می‌کند؛ طاقچه و دیجی‌کالا از دکمهٔ بارگذاری دیدگاه‌های بیشتر استفاده می‌کنند؛ Trustpilot نیز صفحه‌بندی لینک‌محور خود را حفظ می‌کند. برای اجرای نامحدود، `--max-reviews` را حذف کنید.
 
 در طول استخراج، پیشرفت در فایل جداگانه‌ای با پسوند `partial.csv` ذخیره می‌شود. اگر بارگذاری ناقص یا با خطا متوقف شود، فایل نهایی قبلی دست‌نخورده می‌ماند و checkpoint برای بررسی یا بازیابی باقی می‌ماند. فایل partial را به‌عنوان دیتاست کامل وارد آموزش نکنید.
 

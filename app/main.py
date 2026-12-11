@@ -19,6 +19,7 @@ SCRAPERS = {
     "basalam": ROOT / "src" / "sentiment_analysis" / "scraping" / "basalam.py",
     "taaghche": ROOT / "src" / "sentiment_analysis" / "scraping" / "taaghche.py",
     "trustpilot": ROOT / "src" / "sentiment_analysis" / "scraping" / "trustpilot.py",
+    "digikala": ROOT / "src" / "sentiment_analysis" / "scraping" / "digikala.py",
 }
 
 
@@ -53,7 +54,7 @@ def main() -> int:
 
     if args.command == "overview":
         print("Sentiment Analysis Reviews")
-        print("1. Web scraping: Basalam, Taaghche, Trustpilot")
+        print("1. Web scraping: Basalam, Taaghche, Trustpilot, Digikala")
         print("2. NLP and preprocessing: notebooks/experiments and src/sentiment_analysis/preprocessing")
         print("3. Machine learning: TF-IDF, Naive Bayes, Logistic Regression, Linear SVM (in notebooks)")
         print("4. Artifacts: data/, models/, figures/, files/, reports/")
