@@ -1,12 +1,17 @@
 import unittest
+import csv
+import tempfile
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
+from pathlib import Path
 
 from src.sentiment_analysis.scraping.manager import (
     UnsupportedWebsiteError,
     default_output_path,
     detect_website,
     normalize_product_url,
+    read_input_csv,
+    run_batch,
 )
 
 
@@ -133,6 +138,65 @@ class DetectWebsiteTests(unittest.TestCase):
                 headless=True,
                 max_reviews=50,
             )
+
+
+class BatchManagerTests(unittest.TestCase):
+    def test_reads_utf8_bom_csv_and_requires_url_column(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            path = Path(temporary) / "input.csv"
+            path.write_text("\ufeffurl,title\nhttps://basalam.com/product/1,one\n", encoding="utf-8")
+            self.assertEqual(read_input_csv(path), ["https://basalam.com/product/1"])
+            path.write_text("link\nhttps://basalam.com/product/1\n", encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, "url.*column"):
+                read_input_csv(path)
+
+    def test_batch_dispatches_and_resumes_completed_urls(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            input_path = root / "links.csv"
+            input_path.write_text(
+                "url\nhttps://basalam.com/product/1\nhttps://www.digikala.com/product/dkp-123/\n",
+                encoding="utf-8",
+            )
+
+            def scrape(url, *, output_path, **kwargs):
+                Path(output_path).parent.mkdir(parents=True, exist_ok=True)
+                Path(output_path).write_text("review", encoding="utf-8")
+                return ["review", "review"]
+
+            with patch("src.sentiment_analysis.scraping.manager.extract_reviews", side_effect=scrape) as mocked:
+                result = run_batch(input_path, output_dir=root / "output", delay_seconds=0)
+                self.assertEqual(result, {"total": 2, "success": 2, "failed": 0, "skipped": 0})
+                self.assertEqual(mocked.call_count, 2)
+
+            with patch("src.sentiment_analysis.scraping.manager.extract_reviews") as mocked:
+                result = run_batch(input_path, output_dir=root / "output", delay_seconds=0)
+                self.assertEqual(result, {"total": 2, "success": 0, "failed": 0, "skipped": 2})
+                mocked.assert_not_called()
+
+            with (root / "output" / "batch_state.csv").open(encoding="utf-8-sig", newline="") as handle:
+                rows = list(csv.DictReader(handle))
+            self.assertEqual([row["status"] for row in rows], ["success", "success"])
+
+    def test_one_invalid_url_does_not_stop_following_urls(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            input_path = root / "links.csv"
+            input_path.write_text(
+                "url\nhttps://not-supported.example/item\nhttps://basalam.com/product/1\n",
+                encoding="utf-8",
+            )
+
+            def scrape(url, *, output_path, **kwargs):
+                Path(output_path).parent.mkdir(parents=True, exist_ok=True)
+                Path(output_path).write_text("review", encoding="utf-8")
+                return ["review"]
+
+            with patch("src.sentiment_analysis.scraping.manager.extract_reviews", side_effect=scrape) as mocked:
+                result = run_batch(input_path, output_dir=root / "output", delay_seconds=0)
+            self.assertEqual(result["failed"], 1)
+            self.assertEqual(result["success"], 1)
+            mocked.assert_called_once()
 
 
 if __name__ == "__main__":

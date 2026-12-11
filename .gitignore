@@ -8,6 +8,10 @@ env/
 .venv/
 .ipynb_checkpoints/
 
+# Long-running scraper runtime artifacts
+logs/
+data/batch_reviews/
+
 # Notebook and tooling caches
 .pytest_cache/
 .mypy_cache/
