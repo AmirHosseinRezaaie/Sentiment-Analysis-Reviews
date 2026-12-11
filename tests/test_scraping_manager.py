@@ -87,16 +87,31 @@ class DetectWebsiteTests(unittest.TestCase):
                 extract_reviews("https://basalam.com/product/123", max_reviews=0)
         loader.assert_not_called()
 
-    def test_dispatches_url_to_matching_scraper(self):
-        fake_frame = ["review"]
-        fake_module = SimpleNamespace(scrape_reviews=lambda url, **kwargs: fake_frame)
-        with patch("src.sentiment_analysis.scraping.manager.importlib.import_module", return_value=fake_module) as loader:
-            from src.sentiment_analysis.scraping.manager import extract_reviews
+    def test_dispatches_each_supported_website_to_its_own_scraper(self):
+        from src.sentiment_analysis.scraping.manager import extract_reviews
 
-            result = extract_reviews("https://taaghche.com/book/123")
+        cases = (
+            ("https://basalam.com/product/1", ".basalam"),
+            ("https://taaghche.com/book/123", ".taaghche"),
+            ("https://www.trustpilot.com/review/example.com", ".trustpilot"),
+            ("https://www.digikala.com/product/dkp-123/", ".digikala"),
+        )
+        for url, expected_module in cases:
+            fake_frame = [url]
+            scraper = Mock(return_value=fake_frame)
+            fake_module = SimpleNamespace(scrape_reviews=scraper)
+            with self.subTest(url=url), patch(
+                "src.sentiment_analysis.scraping.manager.importlib.import_module",
+                return_value=fake_module,
+            ) as loader:
+                result = extract_reviews(url, headless=True, max_reviews=25)
 
-        self.assertIs(result, fake_frame)
-        loader.assert_called_once_with(".taaghche", package="src.sentiment_analysis.scraping")
+            self.assertIs(result, fake_frame)
+            loader.assert_called_once_with(expected_module, package="src.sentiment_analysis.scraping")
+            scraper.assert_called_once()
+            self.assertEqual(scraper.call_args.args[0], url.rstrip("/"))
+            self.assertTrue(scraper.call_args.kwargs["headless"])
+            self.assertEqual(scraper.call_args.kwargs["max_reviews"], 25)
 
     def test_passes_rating_safety_options_only_to_trustpilot(self):
         fake_frame = ["review"]
