@@ -57,6 +57,10 @@ def main() -> int:
     url_scraper_parser.add_argument("--state-file", help="Batch progress JSON path (defaults to OUTPUT_DIR/batch_state.json)")
     url_scraper_parser.add_argument("--log-file", default="logs/review_scraper_manager.log", help="Batch log file path")
     url_scraper_parser.add_argument("--delay", type=float, default=2.0, help="Delay between batch URLs in seconds")
+    url_scraper_parser.add_argument(
+        "--state-checkpoint-interval", type=int, default=100,
+        help="Save the full JSON state after this many URLs (default: 100)",
+    )
     url_scraper_parser.add_argument("--no-retry-failed", action="store_true", help="Skip URLs previously marked failed")
     url_scraper_parser.add_argument("--verbose", action="store_true", help="Enable debug batch logs")
     url_scraper_parser.add_argument("--minimum-rating-coverage", type=float, default=0.95)
@@ -110,6 +114,7 @@ def main() -> int:
                     max_reviews=args.max_reviews,
                     delay_seconds=args.delay,
                     retry_failed=not args.no_retry_failed,
+                    state_checkpoint_interval=args.state_checkpoint_interval,
                 )
             except KeyboardInterrupt:
                 print("\nپردازش متوقف شد؛ با اجرای دوباره همین فرمان ادامه می‌یابد.")

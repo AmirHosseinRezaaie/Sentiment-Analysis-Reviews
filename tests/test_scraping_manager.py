@@ -3,6 +3,7 @@ import csv
 import tempfile
 import json
 import io
+import logging
 from contextlib import redirect_stdout
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
@@ -293,11 +294,16 @@ class BatchManagerTests(unittest.TestCase):
 
         with tempfile.TemporaryDirectory() as temporary:
             path = Path(temporary) / "state.json"
-            rows = [{"url": "https://basalam.com/product/1", "status": "success"}]
+            rows = [{
+                "url": "https://basalam.com/product/1", "status": "success",
+                "reviews_count": "12", "reviews_fa_count": "8", "reviews_en_count": "4",
+            }]
             _atomic_write_state(path, rows)
             loaded = _load_state(path)
+            payload = json.loads(path.read_text(encoding="utf-8"))
 
         self.assertEqual(loaded[rows[0]["url"]]["status"], "success")
+        self.assertEqual(payload["reviews"], {"total": 12, "persian": 8, "english": 4})
 
     def test_default_state_migrates_legacy_csv_checkpoint(self):
         from src.sentiment_analysis.scraping.manager import _load_state
@@ -325,6 +331,125 @@ class BatchManagerTests(unittest.TestCase):
             self.assertEqual(result["skipped"], 1)
             self.assertTrue((root / "output" / "batch_state.json").is_file())
             self.assertEqual(_load_state(root / "output" / "batch_state.json")["https://basalam.com/product/1"]["status"], "success")
+
+    def test_batch_lock_prevents_two_managers_from_running_together(self):
+        from src.sentiment_analysis.scraping.manager import _batch_file_lock
+
+        with tempfile.TemporaryDirectory() as temporary:
+            lock_path = Path(temporary) / "batch.lock"
+            with _batch_file_lock(lock_path):
+                with self.assertRaisesRegex(RuntimeError, "already running"):
+                    with _batch_file_lock(lock_path):
+                        self.fail("A second manager acquired the active lock")
+
+    def test_batch_can_resume_when_a_stale_lock_file_remains(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            input_path = root / "links.csv"
+            input_path.write_text("url\nhttps://basalam.com/product/1\n", encoding="utf-8")
+            lock_path = root / "output" / "batch_state.json.lock"
+            lock_path.parent.mkdir(parents=True)
+            lock_path.write_text("stale lock marker", encoding="ascii")
+
+            def scrape(url, *, output_path, **kwargs):
+                import pandas as pd
+
+                frame = pd.DataFrame([{"id": "1", "comment": "کیفیت عالی"}])
+                Path(output_path).parent.mkdir(parents=True, exist_ok=True)
+                frame.to_csv(output_path, index=False, encoding="utf-8-sig")
+                return frame
+
+            with patch("src.sentiment_analysis.scraping.manager.extract_reviews", side_effect=scrape):
+                result = run_batch(input_path, output_dir=root / "output", delay_seconds=0)
+
+            self.assertEqual(result["success"], 1)
+            self.assertTrue(lock_path.exists())
+
+    def test_success_state_with_missing_output_is_retried(self):
+        from src.sentiment_analysis.scraping.manager import _atomic_write_state
+
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            input_path = root / "links.csv"
+            input_path.write_text("url\nhttps://basalam.com/product/1\n", encoding="utf-8")
+            output_path = root / "output" / "missing.csv"
+            state_path = root / "output" / "batch_state.json"
+            _atomic_write_state(state_path, [{
+                "url": "https://basalam.com/product/1", "website": "basalam",
+                "status": "success", "output_path": str(output_path), "reviews_count": "5",
+            }])
+
+            def scrape(url, *, output_path, **kwargs):
+                import pandas as pd
+
+                frame = pd.DataFrame([{"id": "1", "comment": "کیفیت عالی"}])
+                Path(output_path).parent.mkdir(parents=True, exist_ok=True)
+                frame.to_csv(output_path, index=False, encoding="utf-8-sig")
+                return frame
+
+            with patch("src.sentiment_analysis.scraping.manager.extract_reviews", side_effect=scrape) as scraper:
+                result = run_batch(input_path, output_dir=root / "output", delay_seconds=0)
+
+            self.assertEqual(result["success"], 1)
+            scraper.assert_called_once()
+
+    def test_completed_output_is_recovered_when_state_checkpoint_was_not_written(self):
+        from src.sentiment_analysis.scraping.manager import _atomic_write_state, default_output_path
+
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            input_path = root / "links.csv"
+            input_path.write_text("url\nhttps://basalam.com/product/1\n", encoding="utf-8")
+            output_path = root / "output" / default_output_path(
+                "https://basalam.com/product/1", "basalam"
+            ).relative_to("data")
+            output_path.parent.mkdir(parents=True)
+            import pandas as pd
+
+            pd.DataFrame([{"id": "1", "comment": "کیفیت عالی"}]).to_csv(
+                output_path, index=False, encoding="utf-8-sig"
+            )
+            state_path = root / "output" / "batch_state.json"
+            _atomic_write_state(state_path, [{
+                "url": "https://basalam.com/product/1", "website": "basalam",
+                "status": "processing", "output_path": str(output_path),
+            }])
+
+            with patch("src.sentiment_analysis.scraping.manager.extract_reviews") as scraper:
+                result = run_batch(input_path, output_dir=root / "output", delay_seconds=0)
+                scraper.assert_not_called()
+
+            self.assertEqual(result["skipped"], 1)
+            self.assertEqual(result["reviews_fa"], 1)
+            payload = json.loads(state_path.read_text(encoding="utf-8"))
+            self.assertEqual(payload["items"][0]["status"], "success")
+
+    def test_scraper_progress_logs_are_forwarded_to_manager_log(self):
+        from src.sentiment_analysis.scraping.manager import configure_logging
+
+        with tempfile.TemporaryDirectory() as temporary:
+            log_path = Path(temporary) / "manager.log"
+            configure_logging(log_path)
+            logging.getLogger("src.sentiment_analysis.scraping.digikala").info(
+                "Digikala reviews collected: 42"
+            )
+            for handler in logging.getLogger("review_scraper_manager").handlers:
+                handler.flush()
+
+            contents = log_path.read_text(encoding="utf-8")
+            manager_logger = logging.getLogger("review_scraper_manager")
+            for handler in manager_logger.handlers[:]:
+                handler.close()
+                manager_logger.removeHandler(handler)
+            for logger_name in (
+                "src.sentiment_analysis.scraping.basalam",
+                "src.sentiment_analysis.scraping.taaghche",
+                "src.sentiment_analysis.scraping.trustpilot",
+                "src.sentiment_analysis.scraping.digikala",
+            ):
+                logging.getLogger(logger_name).handlers.clear()
+
+        self.assertIn("Digikala reviews collected: 42", contents)
 
     def test_one_invalid_url_does_not_stop_following_urls(self):
         with tempfile.TemporaryDirectory() as temporary:
