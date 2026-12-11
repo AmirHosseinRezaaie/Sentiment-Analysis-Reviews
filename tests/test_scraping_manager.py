@@ -1,6 +1,8 @@
 import unittest
 import csv
 import tempfile
+import io
+from contextlib import redirect_stdout
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 from pathlib import Path
@@ -10,6 +12,8 @@ from src.sentiment_analysis.scraping.manager import (
     default_output_path,
     detect_website,
     normalize_product_url,
+    classify_input_csv,
+    format_classification_report,
     read_input_csv,
     run_batch,
 )
@@ -144,11 +148,78 @@ class BatchManagerTests(unittest.TestCase):
     def test_reads_utf8_bom_csv_and_requires_url_column(self):
         with tempfile.TemporaryDirectory() as temporary:
             path = Path(temporary) / "input.csv"
-            path.write_text("\ufeffurl,title\nhttps://basalam.com/product/1,one\n", encoding="utf-8")
+            path.write_text("\ufeffurl\nhttps://basalam.com/product/1\n", encoding="utf-8")
             self.assertEqual(read_input_csv(path), ["https://basalam.com/product/1"])
             path.write_text("link\nhttps://basalam.com/product/1\n", encoding="utf-8")
-            with self.assertRaisesRegex(ValueError, "url.*column"):
+            with self.assertRaisesRegex(ValueError, "column named 'url'"):
                 read_input_csv(path)
+            path.write_text("url,website\nhttps://basalam.com/product/1,basalam\n", encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, "exactly one column"):
+                read_input_csv(path)
+
+    def test_classifies_mixed_site_urls_without_a_website_column(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            path = Path(temporary) / "links.csv"
+            path.write_text(
+                "url\n"
+                "https://basalam.com/product/1\n"
+                "https://taaghche.com/book/123/title\n"
+                "https://www.trustpilot.com/review/example.com\n"
+                "https://www.digikala.com/product/dkp-123/\n",
+                encoding="utf-8",
+            )
+
+            links = classify_input_csv(path)
+
+        self.assertEqual(
+            [link.website for link in links],
+            ["basalam", "taaghche", "trustpilot", "digikala"],
+        )
+        self.assertTrue(all(link.error is None for link in links))
+        report = format_classification_report(links)
+        self.assertIn("BASALAM", report)
+        self.assertIn("TAAGHCHE", report)
+        self.assertIn("TRUSTPILOT", report)
+        self.assertIn("DIGIKALA", report)
+        self.assertIn("valid=4 | invalid=0", report)
+
+    def test_classification_reports_unsupported_sites_and_invalid_content_paths(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            path = Path(temporary) / "links.csv"
+            path.write_text(
+                "url\nhttps://unknown.example/product/1\nhttps://www.digikala.com/category/mobile/\n",
+                encoding="utf-8",
+            )
+
+            links = classify_input_csv(path)
+
+        self.assertIsNone(links[0].website)
+        self.assertIsNotNone(links[0].error)
+        self.assertEqual(links[1].website, "digikala")
+        self.assertIsNone(links[1].normalized_url)
+        self.assertIsNotNone(links[1].error)
+        report = format_classification_report(links)
+        self.assertIn("INVALID (unsupported)", report)
+        self.assertIn("INVALID (digikala)", report)
+
+    def test_cli_classify_only_does_not_start_batch_scraping(self):
+        from app.main import main
+
+        with tempfile.TemporaryDirectory() as temporary:
+            path = Path(temporary) / "links.csv"
+            path.write_text("url\nhttps://basalam.com/product/1\n", encoding="utf-8")
+            arguments = [
+                "sentiment-project", "scrape-url", "--input-csv", str(path), "--classify-only"
+            ]
+            output = io.StringIO()
+            with patch("sys.argv", arguments), patch(
+                "src.sentiment_analysis.scraping.manager.run_batch"
+            ) as run_batch, redirect_stdout(output):
+                exit_code = main()
+
+        self.assertEqual(exit_code, 0)
+        self.assertIn("BASALAM", output.getvalue())
+        run_batch.assert_not_called()
 
     def test_batch_dispatches_and_resumes_completed_urls(self):
         with tempfile.TemporaryDirectory() as temporary:

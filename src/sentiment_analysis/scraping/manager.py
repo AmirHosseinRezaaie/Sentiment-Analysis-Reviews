@@ -54,28 +54,84 @@ def configure_logging(log_path: str | Path, *, verbose: bool = False) -> None:
     LOGGER.addHandler(file_handler)
 
 
-def read_input_csv(input_path: str | Path) -> list[str]:
-    """Read URLs from a CSV with a `url` column (UTF-8 BOM is supported)."""
+def _read_input_csv_rows(input_path: str | Path) -> list[tuple[int, str]]:
+    """Read one URL per row while preserving source line numbers."""
     path = Path(input_path)
     if not path.is_file():
         raise FileNotFoundError(f"Input CSV does not exist: {path}")
-    urls: list[str] = []
+    urls: list[tuple[int, str]] = []
     with path.open("r", encoding="utf-8-sig", newline="") as handle:
-        reader = csv.DictReader(handle)
-        if not reader.fieldnames or "url" not in {
-            name.strip().lower() for name in reader.fieldnames
-        }:
-            raise ValueError("Input CSV must contain a 'url' column.")
-        url_column = next(name for name in reader.fieldnames if name.strip().lower() == "url")
+        reader = csv.reader(handle)
+        header = next(reader, None)
+        if not header or len(header) != 1 or header[0].strip().lower() != "url":
+            raise ValueError("Input CSV must contain exactly one column named 'url'.")
         for line_number, row in enumerate(reader, start=2):
-            value = (row.get(url_column) or "").strip()
+            if len(row) > 1:
+                raise ValueError(
+                    f"CSV line {line_number} contains more than one column; "
+                    "put exactly one URL on each row."
+                )
+            value = row[0].strip() if row else ""
             if value:
-                urls.append(value)
+                urls.append((line_number, value))
             else:
                 LOGGER.warning("Ignoring empty URL at CSV line %s", line_number)
     if not urls:
         raise ValueError("Input CSV contains no URLs.")
     return urls
+
+
+def read_input_csv(input_path: str | Path) -> list[str]:
+    """Read one URL per row from a single-column CSV (UTF-8 BOM is supported)."""
+    return [url for _, url in _read_input_csv_rows(input_path)]
+
+
+@dataclass(frozen=True)
+class ClassifiedInputLink:
+    """A CSV URL classified by its host before any scraper is started."""
+
+    line_number: int
+    original_url: str
+    normalized_url: str | None
+    website: str | None
+    error: str | None = None
+
+
+def classify_input_csv(input_path: str | Path) -> list[ClassifiedInputLink]:
+    """Detect the supported website for every URL in the input CSV.
+
+    Site detection is independent of page-path validation, so a recognized host
+    remains visible in the report even when its URL is not a supported content page.
+    """
+    links: list[ClassifiedInputLink] = []
+    for line_number, raw_url in _read_input_csv_rows(input_path):
+        website: str | None = None
+        normalized_url: str | None = None
+        try:
+            website = detect_website(raw_url)
+            normalized_url = normalize_product_url(raw_url)
+            links.append(ClassifiedInputLink(line_number, raw_url, normalized_url, website))
+        except ValueError as exc:
+            links.append(ClassifiedInputLink(line_number, raw_url, normalized_url, website, str(exc)))
+    return links
+
+
+def format_classification_report(links: list[ClassifiedInputLink]) -> str:
+    """Format a concise dry-run report without starting any scraper."""
+    lines: list[str] = []
+    counts = {target.name: 0 for target in TARGETS}
+    invalid = 0
+    for link in links:
+        if link.error:
+            invalid += 1
+            site = link.website or "unsupported"
+            lines.append(f"[{link.line_number}] INVALID ({site}) | {link.original_url} | {link.error}")
+        else:
+            counts[link.website] += 1
+            lines.append(f"[{link.line_number}] {link.website.upper()} | {link.normalized_url}")
+    summary = ", ".join(f"{site}={count}" for site, count in counts.items())
+    lines.append(f"Classification complete | valid={len(links) - invalid} | invalid={invalid} | {summary}")
+    return "\n".join(lines)
 
 
 def _atomic_write_state(path: Path, rows: list[dict[str, str]]) -> None:
@@ -120,31 +176,30 @@ def run_batch(
     """Process a URL CSV sequentially, checkpointing each result for safe resume."""
     if delay_seconds < 0:
         raise ValueError("delay_seconds cannot be negative")
-    urls = read_input_csv(input_path)
+    classified_links = classify_input_csv(input_path)
     destination = Path(output_dir)
     state_file = Path(state_path) if state_path else destination / "batch_state.csv"
     state = _load_state(state_file)
 
     # Keep the original input order and collapse duplicate URLs after normalization.
-    unique_urls: list[tuple[str, str]] = []
+    unique_urls: list[ClassifiedInputLink] = []
     seen: set[str] = set()
-    for raw_url in urls:
-        try:
-            normalized = normalize_product_url(raw_url)
-        except Exception as exc:
-            key = raw_url.strip()
-            if key not in seen:
-                unique_urls.append((key, ""))
-                seen.add(key)
-            LOGGER.warning("Invalid input URL will be recorded as failed: %s (%s)", raw_url, exc)
-            continue
-        if normalized not in seen:
-            unique_urls.append((normalized, normalized))
-            seen.add(normalized)
+    for link in classified_links:
+        key = link.normalized_url or link.original_url.strip()
+        if key not in seen:
+            unique_urls.append(link)
+            seen.add(key)
+        if link.error:
+            LOGGER.warning(
+                "Input URL classification failed at line %s: %s (%s)",
+                link.line_number, link.original_url, link.error,
+            )
 
     rows: list[dict[str, str]] = []
     counts = {"total": len(unique_urls), "success": 0, "failed": 0, "skipped": 0}
-    for index, (url, normalized) in enumerate(unique_urls, start=1):
+    for index, link in enumerate(unique_urls, start=1):
+        url = link.normalized_url or link.original_url.strip()
+        normalized = link.normalized_url
         previous = state.get(url, {})
         if previous.get("status") == "success" and Path(previous.get("output_path", "")).is_file():
             rows.append(previous)
@@ -160,9 +215,9 @@ def run_batch(
         record = {field: "" for field in STATE_FIELDS}
         record.update(url=url, status="processing", started_at=_utc_now())
         try:
-            if not normalized:
-                raise ValueError("Unsupported or invalid URL")
-            website = detect_website(normalized)
+            if link.error or not normalized or not link.website:
+                raise ValueError(link.error or "Unsupported or invalid URL")
+            website = link.website
             record["website"] = website
             output_path = default_output_path(normalized, website)
             # Keep all files for this batch together while preserving per-URL filenames.
@@ -315,6 +370,10 @@ def main(argv: list[str] | None = None) -> int:
     )
     parser.add_argument("url", nargs="?", help="URL of the product, book, or Trustpilot review page")
     parser.add_argument("--input-csv", help="CSV containing a required 'url' column; enables batch mode")
+    parser.add_argument(
+        "--classify-only", action="store_true",
+        help="Detect websites in the CSV and exit without starting scrapers",
+    )
     parser.add_argument("--output", help="Optional CSV output path")
     parser.add_argument("--headless", action="store_true", help="Run Chrome without a visible window")
     parser.add_argument("--show-browser", action="store_true", help="Show Chrome in batch mode (headless is the default)")
@@ -328,9 +387,18 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--max-reviews", type=int)
     args = parser.parse_args(argv)
 
+    if args.classify_only and not args.input_csv:
+        parser.error("--classify-only requires --input-csv")
     if args.input_csv:
         if args.url or args.output:
             parser.error("--input-csv cannot be combined with a positional URL or --output")
+        if args.classify_only:
+            try:
+                links = classify_input_csv(args.input_csv)
+            except Exception as exc:
+                parser.exit(2, f"Could not classify input CSV: {exc}\n")
+            print(format_classification_report(links))
+            return 0 if all(link.error is None for link in links) else 1
         try:
             configure_logging(args.log_file, verbose=args.verbose)
             counts = run_batch(

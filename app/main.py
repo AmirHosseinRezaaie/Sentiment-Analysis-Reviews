@@ -46,6 +46,10 @@ def main() -> int:
     )
     url_scraper_parser.add_argument("url", nargs="?", help="Product, book, or Trustpilot review URL")
     url_scraper_parser.add_argument("--input-csv", help="CSV containing a required 'url' column")
+    url_scraper_parser.add_argument(
+        "--classify-only", action="store_true",
+        help="Detect the website for each CSV URL and exit without starting scrapers",
+    )
     url_scraper_parser.add_argument("--output", help="Optional CSV output path")
     url_scraper_parser.add_argument("--headless", action="store_true", help="Run Chrome without a visible window")
     url_scraper_parser.add_argument("--show-browser", action="store_true", help="Show Chrome in CSV batch mode")
@@ -78,12 +82,24 @@ def main() -> int:
         return subprocess.call([sys.executable, "-m", "jupyter", "lab", str(notebook)], cwd=ROOT)
 
     if args.command == "scrape-url":
+        if args.classify_only and not args.input_csv:
+            parser.error("--classify-only requires --input-csv")
         if args.input_csv:
             if args.url or args.output:
                 parser.error("--input-csv cannot be combined with a positional URL or --output")
-            from src.sentiment_analysis.scraping.manager import configure_logging, run_batch
+            from src.sentiment_analysis.scraping.manager import (
+                classify_input_csv,
+                configure_logging,
+                format_classification_report,
+                run_batch,
+            )
 
             try:
+                if args.classify_only:
+                    classified = classify_input_csv(args.input_csv)
+                    print(format_classification_report(classified))
+                    return 0 if all(link.error is None for link in classified) else 1
+
                 configure_logging(args.log_file, verbose=args.verbose)
                 counts = run_batch(
                     args.input_csv,
