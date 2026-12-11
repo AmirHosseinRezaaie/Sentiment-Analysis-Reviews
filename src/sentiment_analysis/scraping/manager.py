@@ -6,9 +6,11 @@ import argparse
 import csv
 import hashlib
 import importlib
+import json
 import logging
 import os
 import re
+import tempfile
 import time
 from dataclasses import dataclass
 from datetime import datetime, timezone
@@ -27,6 +29,8 @@ STATE_FIELDS = (
     "url", "website", "status", "output_path", "reviews_count",
     "started_at", "finished_at", "error",
 )
+PERSIAN_TEXT = re.compile(r"[\u0621-\u063a\u0641-\u064a\u067e\u0686\u0698\u06a9\u06af\u06cc]")
+LATIN_TEXT = re.compile(r"[A-Za-z]")
 
 
 def _utc_now() -> str:
@@ -52,6 +56,13 @@ def configure_logging(log_path: str | Path, *, verbose: bool = False) -> None:
     )
     file_handler.setFormatter(formatter)
     LOGGER.addHandler(file_handler)
+    # Forward each scraper's pagination/count messages to the manager's live
+    # console and rotating log so a tmux session shows activity within a URL.
+    for target in TARGETS:
+        scraper_logger = logging.getLogger(f"src.sentiment_analysis.scraping{target.module}")
+        scraper_logger.setLevel(logging.DEBUG if verbose else logging.INFO)
+        scraper_logger.handlers = LOGGER.handlers[:]
+        scraper_logger.propagate = False
 
 
 def _read_input_csv_rows(input_path: str | Path) -> list[tuple[int, str]]:
@@ -135,31 +146,118 @@ def format_classification_report(links: list[ClassifiedInputLink]) -> str:
 
 
 def _atomic_write_state(path: Path, rows: list[dict[str, str]]) -> None:
-    """Replace the batch state file atomically after every URL transition."""
+    """Atomically persist a JSON checkpoint, including the complete input queue."""
     path.parent.mkdir(parents=True, exist_ok=True)
-    temporary = path.with_name(f".{path.name}.{os.getpid()}.tmp")
+    payload = {
+        "version": 1,
+        "updated_at": _utc_now(),
+        "total": len(rows),
+        "counts": {
+            status: sum(row.get("status") == status for row in rows)
+            for status in ("success", "failed", "processing", "interrupted", "pending")
+        },
+        "items": rows,
+    }
+    descriptor, temporary_name = tempfile.mkstemp(
+        prefix=f".{path.name}.", suffix=".tmp", dir=path.parent
+    )
     try:
-        with temporary.open("w", encoding="utf-8-sig", newline="") as handle:
-            writer = csv.DictWriter(handle, fieldnames=STATE_FIELDS, extrasaction="ignore")
-            writer.writeheader()
-            writer.writerows(rows)
+        with os.fdopen(descriptor, "w", encoding="utf-8") as handle:
+            json.dump(payload, handle, ensure_ascii=False, indent=2)
             handle.flush()
             os.fsync(handle.fileno())
-        os.replace(temporary, path)
+        os.replace(temporary_name, path)
     finally:
-        if temporary.exists():
-            temporary.unlink()
+        if os.path.exists(temporary_name):
+            os.unlink(temporary_name)
 
 
 def _load_state(path: Path) -> dict[str, dict[str, str]]:
     if not path.is_file():
         return {}
+    with path.open("r", encoding="utf-8-sig") as handle:
+        first_character = handle.read(1)
+        handle.seek(0)
+        if first_character == "{":
+            payload = json.load(handle)
+        else:
+            payload = None
+    if payload is not None:
+        if not isinstance(payload, dict) or payload.get("version") != 1:
+            raise ValueError(f"Unsupported or invalid batch state file: {path}")
+        items = payload.get("items")
+        if not isinstance(items, list):
+            raise ValueError(f"Batch state file has no valid items list: {path}")
+        return {
+            row["url"]: {field: str(row.get(field, "") or "") for field in STATE_FIELDS}
+            for row in items if isinstance(row, dict) and row.get("url")
+        }
+    # Read older CSV checkpoints so existing batches can migrate without losing progress.
     with path.open("r", encoding="utf-8-sig", newline="") as handle:
         reader = csv.DictReader(handle)
         return {
             row["url"]: {field: row.get(field, "") or "" for field in STATE_FIELDS}
             for row in reader if row.get("url")
         }
+
+
+def _review_language(review: dict) -> str | None:
+    """Classify review text using Unicode script counts; metadata is ignored."""
+    comment = next(
+        (review.get(key) for key in ("متن نظر", "comment", "review", "content", "text")
+         if review.get(key) is not None),
+        "",
+    )
+    text = str(comment).strip()
+    if not text:
+        return None
+    persian_count = len(PERSIAN_TEXT.findall(text))
+    latin_count = len(LATIN_TEXT.findall(text))
+    if persian_count == 0 and latin_count == 0:
+        return None
+    return "fa" if persian_count >= latin_count else "en"
+
+
+def _atomic_write_frame(frame, path: Path) -> None:
+    """Atomically replace a consolidated CSV."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    descriptor, temporary_name = tempfile.mkstemp(
+        prefix=f".{path.name}.", suffix=".tmp", dir=path.parent
+    )
+    os.close(descriptor)
+    try:
+        frame.to_csv(temporary_name, index=False, encoding="utf-8-sig")
+        os.replace(temporary_name, path)
+    finally:
+        if os.path.exists(temporary_name):
+            os.unlink(temporary_name)
+
+
+def _append_language_outputs(frame, *, url: str, website: str, output_dir: Path) -> tuple[int, int]:
+    """Append a product's reviews to the Persian and English consolidated datasets."""
+    import pandas as pd
+
+    if frame is None or frame.empty:
+        return 0, 0
+    rows = frame.copy()
+    rows["source_url"] = url
+    rows["source_website"] = website
+    rows["language"] = rows.apply(lambda row: _review_language(row.to_dict()), axis=1)
+    counts: dict[str, int] = {}
+    for language, filename in (("fa", "reviews_fa.csv"), ("en", "reviews_en.csv")):
+        selected = rows[rows["language"] == language]
+        counts[language] = len(selected)
+        if selected.empty:
+            continue
+        destination = output_dir / filename
+        if destination.is_file():
+            previous = pd.read_csv(destination, encoding="utf-8-sig")
+            selected = pd.concat([previous, selected], ignore_index=True, sort=False)
+        identity = [column for column in ("source_website", "source_url", "id") if column in selected]
+        if identity:
+            selected = selected.drop_duplicates(subset=identity, keep="last")
+        _atomic_write_frame(selected, destination)
+    return counts.get("fa", 0), counts.get("en", 0)
 
 
 def run_batch(
@@ -173,12 +271,18 @@ def run_batch(
     delay_seconds: float = 2.0,
     retry_failed: bool = True,
 ) -> dict[str, int]:
-    """Process a URL CSV sequentially, checkpointing each result for safe resume."""
+    """Process URLs sequentially with JSON resume state and language datasets."""
     if delay_seconds < 0:
         raise ValueError("delay_seconds cannot be negative")
     classified_links = classify_input_csv(input_path)
     destination = Path(output_dir)
-    state_file = Path(state_path) if state_path else destination / "batch_state.csv"
+    state_file = Path(state_path) if state_path else destination / "batch_state.json"
+    legacy_state_file = destination / "batch_state.csv"
+    if state_path is None and not state_file.exists() and legacy_state_file.is_file():
+        state_file.parent.mkdir(parents=True, exist_ok=True)
+        LOGGER.info("Migrating legacy CSV checkpoint %s to JSON state", legacy_state_file)
+        legacy_state = _load_state(legacy_state_file)
+        _atomic_write_state(state_file, list(legacy_state.values()))
     state = _load_state(state_file)
 
     # Keep the original input order and collapse duplicate URLs after normalization.
@@ -196,24 +300,59 @@ def run_batch(
             )
 
     rows: list[dict[str, str]] = []
-    counts = {"total": len(unique_urls), "success": 0, "failed": 0, "skipped": 0}
+    for link in unique_urls:
+        url = link.normalized_url or link.original_url.strip()
+        previous = state.get(url, {})
+        record = {field: "" for field in STATE_FIELDS}
+        record.update(previous)
+        record["url"] = url
+        record["website"] = link.website or record.get("website", "")
+        if not record.get("status") or record["status"] in {"processing", "interrupted"}:
+            record["status"] = "pending"
+        rows.append(record)
+
+    counts = {
+        "total": len(unique_urls), "success": 0, "failed": 0, "skipped": 0,
+        "reviews": 0, "reviews_fa": 0, "reviews_en": 0,
+    }
+    LOGGER.info(
+        "BATCH START | urls=%s | sites=%s | output=%s | state=%s",
+        len(unique_urls),
+        ", ".join(f"{site}={sum(link.website == site for link in unique_urls)}" for site in (target.name for target in TARGETS)),
+        destination, state_file,
+    )
+
+    # Rebuild aggregate outputs from completed per-URL files before resuming.
+    import pandas as pd
+    for link, record in zip(unique_urls, rows):
+        output_path = Path(record.get("output_path", "")) if record.get("output_path") else None
+        if record.get("status") == "success" and output_path and output_path.is_file():
+            try:
+                previous_frame = pd.read_csv(output_path, encoding="utf-8-sig")
+                _append_language_outputs(
+                    previous_frame, url=record["url"], website=record.get("website") or link.website or "unknown",
+                    output_dir=destination,
+                )
+            except Exception:
+                LOGGER.exception("Could not rebuild aggregate outputs from %s", output_path)
+
     for index, link in enumerate(unique_urls, start=1):
         url = link.normalized_url or link.original_url.strip()
         normalized = link.normalized_url
-        previous = state.get(url, {})
+        record = rows[index - 1]
+        previous = record
         if previous.get("status") == "success" and Path(previous.get("output_path", "")).is_file():
-            rows.append(previous)
             counts["skipped"] += 1
+            counts["reviews"] += int(previous.get("reviews_count", 0) or 0)
             LOGGER.info("[%s/%s] SKIP already completed: %s", index, len(unique_urls), url)
             continue
         if previous.get("status") == "failed" and not retry_failed:
-            rows.append(previous)
             counts["skipped"] += 1
             LOGGER.info("[%s/%s] SKIP previous failure (--no-retry-failed): %s", index, len(unique_urls), url)
             continue
 
-        record = {field: "" for field in STATE_FIELDS}
-        record.update(url=url, status="processing", started_at=_utc_now())
+        record.update(url=url, status="processing", started_at=_utc_now(), finished_at="", error="")
+        _atomic_write_state(state_file, rows)
         try:
             if link.error or not normalized or not link.website:
                 raise ValueError(link.error or "Unsupported or invalid URL")
@@ -231,15 +370,20 @@ def run_batch(
                 minimum_rating_coverage=minimum_rating_coverage,
                 max_reviews=max_reviews,
             )
+            fa_count, en_count = _append_language_outputs(
+                frame, url=normalized, website=website, output_dir=destination
+            )
             record.update(status="success", reviews_count=str(len(frame)), finished_at=_utc_now())
             counts["success"] += 1
+            counts["reviews"] += len(frame)
+            counts["reviews_fa"] += fa_count
+            counts["reviews_en"] += en_count
             LOGGER.info(
-                "[%s/%s] SUCCESS %s | reviews=%s | output=%s",
-                index, len(unique_urls), website, len(frame), output_path,
+                "[%s/%s] SUCCESS %s | reviews=%s (fa=%s en=%s) | output=%s",
+                index, len(unique_urls), website, len(frame), fa_count, en_count, output_path,
             )
         except KeyboardInterrupt:
             record.update(status="interrupted", finished_at=_utc_now(), error="Interrupted by user")
-            rows.append(record)
             _atomic_write_state(state_file, rows)
             LOGGER.warning("Batch interrupted. Progress saved to %s", state_file)
             raise
@@ -247,14 +391,23 @@ def run_batch(
             record.update(status="failed", finished_at=_utc_now(), error=f"{type(exc).__name__}: {exc}")
             counts["failed"] += 1
             LOGGER.exception("[%s/%s] FAILED %s", index, len(unique_urls), url)
-        rows.append(record)
         _atomic_write_state(state_file, rows)
+        LOGGER.info(
+            "PROGRESS | %s/%s URLs | completed=%s failed=%s skipped=%s | reviews=%s",
+            index, len(unique_urls), counts["success"], counts["failed"],
+            counts["skipped"], counts["reviews"],
+        )
         if index < len(unique_urls) and delay_seconds:
             time.sleep(delay_seconds)
 
+    for language, filename in (("fa", "reviews_fa.csv"), ("en", "reviews_en.csv")):
+        aggregate = destination / filename
+        if aggregate.is_file():
+            counts[f"reviews_{language}"] = len(pd.read_csv(aggregate, encoding="utf-8-sig"))
     LOGGER.info(
-        "BATCH FINISHED | total=%s success=%s failed=%s skipped=%s | state=%s",
-        counts["total"], counts["success"], counts["failed"], counts["skipped"], state_file,
+        "BATCH FINISHED | total=%s success=%s failed=%s skipped=%s | reviews=%s (fa=%s en=%s) | state=%s",
+        counts["total"], counts["success"], counts["failed"], counts["skipped"],
+        counts["reviews"], counts["reviews_fa"], counts["reviews_en"], state_file,
     )
     return counts
 
@@ -378,7 +531,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--headless", action="store_true", help="Run Chrome without a visible window")
     parser.add_argument("--show-browser", action="store_true", help="Show Chrome in batch mode (headless is the default)")
     parser.add_argument("--output-dir", default="data/batch_reviews", help="Directory for per-URL review CSV files")
-    parser.add_argument("--state-file", help="Batch progress CSV (defaults to OUTPUT_DIR/batch_state.csv)")
+    parser.add_argument("--state-file", help="Batch progress JSON (defaults to OUTPUT_DIR/batch_state.json)")
     parser.add_argument("--log-file", default="logs/review_scraper_manager.log", help="Rotating batch log file")
     parser.add_argument("--delay", type=float, default=2.0, help="Seconds to wait between URLs (default: 2)")
     parser.add_argument("--no-retry-failed", action="store_true", help="Do not retry URLs previously marked failed")

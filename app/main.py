@@ -54,7 +54,7 @@ def main() -> int:
     url_scraper_parser.add_argument("--headless", action="store_true", help="Run Chrome without a visible window")
     url_scraper_parser.add_argument("--show-browser", action="store_true", help="Show Chrome in CSV batch mode")
     url_scraper_parser.add_argument("--output-dir", default="data/batch_reviews", help="Directory for batch review CSV files")
-    url_scraper_parser.add_argument("--state-file", help="Batch progress CSV path")
+    url_scraper_parser.add_argument("--state-file", help="Batch progress JSON path (defaults to OUTPUT_DIR/batch_state.json)")
     url_scraper_parser.add_argument("--log-file", default="logs/review_scraper_manager.log", help="Batch log file path")
     url_scraper_parser.add_argument("--delay", type=float, default=2.0, help="Delay between batch URLs in seconds")
     url_scraper_parser.add_argument("--no-retry-failed", action="store_true", help="Skip URLs previously marked failed")
@@ -120,7 +120,8 @@ def main() -> int:
             print(
                 "پایان پردازش: "
                 f"موفق={counts['success']}، ناموفق={counts['failed']}، "
-                f"ردشده/تکمیل‌شده={counts['skipped']}"
+                f"ردشده/تکمیل‌شده={counts['skipped']}، "
+                f"کل نظرها={counts['reviews']}، فارسی={counts['reviews_fa']}، انگلیسی={counts['reviews_en']}"
             )
             return 0 if counts["failed"] == 0 else 1
 

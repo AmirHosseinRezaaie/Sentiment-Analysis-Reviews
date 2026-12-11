@@ -1,6 +1,7 @@
 import unittest
 import csv
 import tempfile
+import json
 import io
 from contextlib import redirect_stdout
 from types import SimpleNamespace
@@ -246,23 +247,84 @@ class BatchManagerTests(unittest.TestCase):
             )
 
             def scrape(url, *, output_path, **kwargs):
+                import pandas as pd
+
                 Path(output_path).parent.mkdir(parents=True, exist_ok=True)
-                Path(output_path).write_text("review", encoding="utf-8")
-                return ["review", "review"]
+                frame = pd.DataFrame([
+                    {"id": "fa-1", "comment": "کیفیت عالی"},
+                    {"id": "en-1", "comment": "Great quality"},
+                ])
+                frame.to_csv(output_path, index=False, encoding="utf-8-sig")
+                return frame
 
             with patch("src.sentiment_analysis.scraping.manager.extract_reviews", side_effect=scrape) as mocked:
                 result = run_batch(input_path, output_dir=root / "output", delay_seconds=0)
-                self.assertEqual(result, {"total": 2, "success": 2, "failed": 0, "skipped": 0})
+                self.assertEqual(result, {
+                    "total": 2, "success": 2, "failed": 0, "skipped": 0,
+                    "reviews": 4, "reviews_fa": 2, "reviews_en": 2,
+                })
                 self.assertEqual(mocked.call_count, 2)
 
             with patch("src.sentiment_analysis.scraping.manager.extract_reviews") as mocked:
                 result = run_batch(input_path, output_dir=root / "output", delay_seconds=0)
-                self.assertEqual(result, {"total": 2, "success": 0, "failed": 0, "skipped": 2})
+                self.assertEqual(result["success"], 0)
+                self.assertEqual(result["skipped"], 2)
                 mocked.assert_not_called()
 
-            with (root / "output" / "batch_state.csv").open(encoding="utf-8-sig", newline="") as handle:
-                rows = list(csv.DictReader(handle))
+            state_path = root / "output" / "batch_state.json"
+            payload = json.loads(state_path.read_text(encoding="utf-8"))
+            rows = payload["items"]
             self.assertEqual([row["status"] for row in rows], ["success", "success"])
+            self.assertEqual(payload["counts"]["success"], 2)
+            with (root / "output" / "reviews_fa.csv").open(encoding="utf-8-sig", newline="") as handle:
+                self.assertEqual(len(list(csv.DictReader(handle))), 2)
+            with (root / "output" / "reviews_en.csv").open(encoding="utf-8-sig", newline="") as handle:
+                self.assertEqual(len(list(csv.DictReader(handle))), 2)
+
+    def test_language_detection_uses_review_text_and_ignores_metadata(self):
+        from src.sentiment_analysis.scraping.manager import _review_language
+
+        self.assertEqual(_review_language({"name": "John", "comment": "کیفیت خیلی خوب"}), "fa")
+        self.assertEqual(_review_language({"name": "علی", "comment": "Excellent product"}), "en")
+        self.assertIsNone(_review_language({"name": "John", "comment": "12345"}))
+
+    def test_json_state_is_loaded_and_saved_atomically(self):
+        from src.sentiment_analysis.scraping.manager import _atomic_write_state, _load_state
+
+        with tempfile.TemporaryDirectory() as temporary:
+            path = Path(temporary) / "state.json"
+            rows = [{"url": "https://basalam.com/product/1", "status": "success"}]
+            _atomic_write_state(path, rows)
+            loaded = _load_state(path)
+
+        self.assertEqual(loaded[rows[0]["url"]]["status"], "success")
+
+    def test_default_state_migrates_legacy_csv_checkpoint(self):
+        from src.sentiment_analysis.scraping.manager import _load_state
+
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            input_path = root / "links.csv"
+            input_path.write_text("url\nhttps://basalam.com/product/1\n", encoding="utf-8")
+            output_path = root / "output" / "basalam.csv"
+            output_path.parent.mkdir(parents=True)
+            output_path.write_text("id,comment\n1,ok\n", encoding="utf-8")
+            legacy_path = root / "output" / "batch_state.csv"
+            with legacy_path.open("w", encoding="utf-8", newline="") as handle:
+                writer = csv.DictWriter(handle, fieldnames=["url", "website", "status", "output_path", "reviews_count"])
+                writer.writeheader()
+                writer.writerow({
+                    "url": "https://basalam.com/product/1", "website": "basalam",
+                    "status": "success", "output_path": str(output_path), "reviews_count": "1",
+                })
+
+            with patch("src.sentiment_analysis.scraping.manager.extract_reviews") as scraper:
+                result = run_batch(input_path, output_dir=root / "output", delay_seconds=0)
+                scraper.assert_not_called()
+
+            self.assertEqual(result["skipped"], 1)
+            self.assertTrue((root / "output" / "batch_state.json").is_file())
+            self.assertEqual(_load_state(root / "output" / "batch_state.json")["https://basalam.com/product/1"]["status"], "success")
 
     def test_one_invalid_url_does_not_stop_following_urls(self):
         with tempfile.TemporaryDirectory() as temporary:
@@ -274,9 +336,12 @@ class BatchManagerTests(unittest.TestCase):
             )
 
             def scrape(url, *, output_path, **kwargs):
+                import pandas as pd
+
                 Path(output_path).parent.mkdir(parents=True, exist_ok=True)
-                Path(output_path).write_text("review", encoding="utf-8")
-                return ["review"]
+                frame = pd.DataFrame([{"id": "1", "comment": "نظر فارسی"}])
+                frame.to_csv(output_path, index=False, encoding="utf-8-sig")
+                return frame
 
             with patch("src.sentiment_analysis.scraping.manager.extract_reviews", side_effect=scrape) as mocked:
                 result = run_batch(input_path, output_dir=root / "output", delay_seconds=0)
